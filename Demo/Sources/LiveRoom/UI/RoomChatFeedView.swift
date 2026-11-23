@@ -27,12 +27,17 @@ final class RoomChatFeedView: UIView {
 
     init() {
         super.init(frame: .zero)
-        RoomStyle.pin(scroll, to: self)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
         rows.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(rows)
         let content = scroll.contentLayoutGuide
         NSLayoutConstraint.activate([
             viewportHeight,
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.84),
             rows.topAnchor.constraint(equalTo: content.topAnchor),
             rows.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             rows.leadingAnchor.constraint(equalTo: content.leadingAnchor),

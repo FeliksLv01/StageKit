@@ -31,7 +31,6 @@ public struct PageSessionID: Hashable, Sendable, ExpressibleByStringLiteral {
 public struct PagePlacement<Region: Hashable>: Equatable {
     public let region: Region
     public let component: PageComponentID
-    public var style = PagePlacementStyle()
 
     @MainActor
     public init<Component: PageComponent>(_ component: Component.Type, in region: Region) {
@@ -41,12 +40,6 @@ public struct PagePlacement<Region: Hashable>: Equatable {
     public init(_ component: PageComponentID, in region: Region) {
         self.region = region
         self.component = component
-    }
-
-    public func styled(_ style: PagePlacementStyle) -> Self {
-        var placement = self
-        placement.style = style
-        return placement
     }
 }
 
@@ -80,6 +73,16 @@ public protocol PageComponent: AnyObject {
     func update(_ state: State)
     func unbind()
     func makeView() -> Content
+
+    func willMount()
+    func didMount()
+    func willUnmount()
+    func didUnmount()
+    func willAppear(_ animated: Bool)
+    func didAppear(_ animated: Bool)
+    func willDisappear(_ animated: Bool)
+    func didDisappear(_ animated: Bool)
+    func didLayout()
 }
 
 public extension PageComponent {
@@ -93,6 +96,16 @@ public extension PageComponent {
 
     func update(_ state: State) {}
     func unbind() {}
+
+    func willMount() {}
+    func didMount() {}
+    func willUnmount() {}
+    func didUnmount() {}
+    func willAppear(_ animated: Bool) {}
+    func didAppear(_ animated: Bool) {}
+    func willDisappear(_ animated: Bool) {}
+    func didDisappear(_ animated: Bool) {}
+    func didLayout() {}
 }
 
 public struct PageComponentRegistration<State, Content> {
@@ -122,7 +135,16 @@ public struct PageComponentRegistration<State, Content> {
                 makeView: {
                     let view = component.makeView()
                     return (view, content(view))
-                }
+                },
+                willMount: component.willMount,
+                didMount: component.didMount,
+                willUnmount: component.willUnmount,
+                didUnmount: component.didUnmount,
+                willAppear: component.willAppear,
+                didAppear: component.didAppear,
+                willDisappear: component.willDisappear,
+                didDisappear: component.didDisappear,
+                didLayout: component.didLayout
             )
         }
     }
@@ -136,6 +158,15 @@ struct ActivePageComponent<State, Content> {
     let update: @MainActor (State) -> Void
     let unbind: @MainActor () -> Void
     let makeView: @MainActor () -> (original: Any, content: Content)
+    let willMount: @MainActor () -> Void
+    let didMount: @MainActor () -> Void
+    let willUnmount: @MainActor () -> Void
+    let didUnmount: @MainActor () -> Void
+    let willAppear: @MainActor (Bool) -> Void
+    let didAppear: @MainActor (Bool) -> Void
+    let willDisappear: @MainActor (Bool) -> Void
+    let didDisappear: @MainActor (Bool) -> Void
+    let didLayout: @MainActor () -> Void
     var resolver: PageServiceResolver?
     var view: (original: Any, content: Content)?
 }

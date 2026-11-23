@@ -7,7 +7,6 @@ public enum PageConfigurationError: Error, Equatable {
     case unknownComponent(PageComponentID)
     case missingService(component: PageComponentID, service: String)
     case ambiguousService(component: PageComponentID, service: String)
-    case invalidStyle(PageComponentID)
     case reentrantUpdate
 }
 
@@ -22,6 +21,9 @@ public final class PageRuntime<Definition: PageDefinition> {
     @ObservationIgnored private var components: [PageComponentID: ActivePageComponent<Definition.State, Definition.Content>] = [:]
     @ObservationIgnored private var services: [ServiceKey: ServiceSlot] = [:]
     @ObservationIgnored private var isUpdating = false
+    @ObservationIgnored private weak var hostOwner: AnyObject?
+    @ObservationIgnored private var hostWillRemove: (([PageComponentID]) -> Void)?
+    @ObservationIgnored private var hostDidUpdate: (() -> Void)?
 
     public init(_ definition: Definition) throws {
         var registry: [PageComponentID: PageComponentRegistration<Definition.State, Definition.Content>] = [:]
@@ -49,6 +51,11 @@ public final class PageRuntime<Definition: PageDefinition> {
         let nextPlacements = try Definition.layout(for: state)
         let (componentKeys, requiredServices) = try resolve(nextPlacements)
         let switchingSession = session != nextSession
+
+        let removingIDs = placements.reversed().map(\.component).filter { componentKeys[$0] == nil }
+        if !removingIDs.isEmpty {
+            hostWillRemove?(removingIDs)
+        }
 
         for placement in placements.reversed() {
             let id = placement.component
@@ -86,14 +93,12 @@ public final class PageRuntime<Definition: PageDefinition> {
             component.resolver = resolver
             for injection in component.injections { injection.bind(to: resolver) }
             component.bind(PageContext(session: nextSession, state: state, resolver: resolver))
-            if component.view == nil {
-                component.view = component.makeView()
-            }
             components[id] = component
         }
 
         session = nextSession
         placements = nextPlacements
+        hostDidUpdate?()
     }
 
     public func close() throws {
@@ -105,17 +110,22 @@ public final class PageRuntime<Definition: PageDefinition> {
     }
 
     private func tearDown() {
+        let removingIDs = placements.reversed().map(\.component)
+        if !removingIDs.isEmpty {
+            hostWillRemove?(removingIDs)
+        }
         for placement in placements.reversed() { unbind(placement.component) }
         components.removeAll()
         stopServices(except: [])
         placements = []
         session = nil
+        hostDidUpdate?()
     }
 
     public func view<Component: PageComponent>(for component: Component.Type) -> Component.Content?
     where Component.State == Definition.State {
         guard let active = components[component.id], active.componentType == ObjectIdentifier(component) else { return nil }
-        return active.view?.original as? Component.Content
+        return ensureView(for: component.id)?.original as? Component.Content
     }
 
     public func view(for placement: PagePlacement<Definition.Region>) -> Definition.Content? {
@@ -123,8 +133,44 @@ public final class PageRuntime<Definition: PageDefinition> {
     }
 
     public func view(for id: PageComponentID) -> Definition.Content? {
-        components[id]?.view?.content
+        ensureView(for: id)?.content
     }
+
+    private func ensureView(for id: PageComponentID) -> (original: Any, content: Definition.Content)? {
+        guard var component = components[id] else { return nil }
+        if let existing = component.view { return existing }
+        let created = component.makeView()
+        component.view = created
+        components[id] = component
+        return created
+    }
+
+    func attachHost(
+        owner: AnyObject,
+        willRemove: @escaping ([PageComponentID]) -> Void,
+        didUpdate: @escaping () -> Void
+    ) {
+        hostOwner = owner
+        hostWillRemove = willRemove
+        hostDidUpdate = didUpdate
+    }
+
+    func detachHost(owner: AnyObject) {
+        guard hostOwner === owner else { return }
+        hostOwner = nil
+        hostWillRemove = nil
+        hostDidUpdate = nil
+    }
+
+    func notifyWillMount(_ id: PageComponentID) { components[id]?.willMount() }
+    func notifyDidMount(_ id: PageComponentID) { components[id]?.didMount() }
+    func notifyWillUnmount(_ id: PageComponentID) { components[id]?.willUnmount() }
+    func notifyDidUnmount(_ id: PageComponentID) { components[id]?.didUnmount() }
+    func notifyWillAppear(_ id: PageComponentID, animated: Bool) { components[id]?.willAppear(animated) }
+    func notifyDidAppear(_ id: PageComponentID, animated: Bool) { components[id]?.didAppear(animated) }
+    func notifyWillDisappear(_ id: PageComponentID, animated: Bool) { components[id]?.willDisappear(animated) }
+    func notifyDidDisappear(_ id: PageComponentID, animated: Bool) { components[id]?.didDisappear(animated) }
+    func notifyDidLayout(_ id: PageComponentID) { components[id]?.didLayout() }
 
     public func service<Service>(_ type: Service.Type) -> Service? {
         guard let key = catalog.key(for: PageServiceDependency(type)) else { return nil }
@@ -150,7 +196,6 @@ public final class PageRuntime<Definition: PageDefinition> {
                 throw PageConfigurationError.unknownComponent(id)
             }
             var keys: Set<ServiceKey> = []
-            guard placement.style.isValid else { throw PageConfigurationError.invalidStyle(id) }
             for dependency in component.requiredServices {
                 guard let key = catalog.key(for: dependency) else {
                     throw PageConfigurationError.ambiguousService(component: id, service: String(describing: dependency.type))

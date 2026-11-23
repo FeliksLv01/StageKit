@@ -10,8 +10,8 @@
 | --- | --- |
 | 提供视图、绑定业务上下文、处理状态更新 | `PageComponent` |
 | 声明可用组件、Service 及每种页面状态的布局 | `PageDefinition` |
-| 声明区域、顺序、尺寸、对齐和间距 | `PagePlacement`、`PagePlacementStyle` |
-| 根据区域布局创建 UIKit 容器、复用视图、更新约束 | `PageLayoutHost` |
+| 声明区域与组件归属 | `PagePlacement`、`PageLayoutBuilder` |
+| 将组件视图挂载到原生或动态（如 RN）槽位容器 | `PageLayoutHost`、`PageSlot` |
 | 提供播放、计时、事件流等会话能力 | `PageService` |
 | 对比新旧布局，装配组件和 Service | `PageRuntime` |
 
@@ -19,7 +19,12 @@
 
 组件可以直接标注 `@PageComponent`。宏会去掉类名末尾的 `Component`，将驼峰名称转成小写连字符 ID，例如 `PreviewEntranceComponent.id.rawValue` 为 `"preview-entrance"`。静态布局直接写 `.init(PreviewEntranceComponent.self, in: .centerEntrance)`，运行时负责组件的匹配和复用。如果动态布局已经约定了其他 ID，或需要在类改名后继续兼容旧 JSON，可以显式指定，例如 `@PageComponent("toolbar.video")`。
 
-UIKit 宿主 `PageLayoutHost` 根据区域描述创建列、挂载视图和维护约束。静态页面可以直接以 `PageColumn` 作为区域类型。需要与 JSON 共用稳定区域名时，可以使用业务枚举。用穷尽的 `switch` 返回每个区域的锚点、边距和排列顺序，编译器会提示尚未配置的枚举分支。组件的位置和尺寸可以随 placement 一起变化。完整示例见 [房间区域](Demo/Sources/LiveRoom/Layout/RoomLayoutInfo.swift) 和 [房间布局](Demo/Sources/LiveRoom/Layout/LiveRoomDefinition.swift)。
+UIKit 宿主 `PageLayoutHost` 采用插槽模式（`PageSlot`）并与页面生命周期自动联动：
+- **原生页面**：在 `viewDidLoad` 里用 `lazy var` 搭好所需容器并调用一次 `host.attach(to: runtime)`，槽位支持直接 `.pin(to:)`、原生 Auto Layout / frame `.mount(in:)`、纵/横 `.stack(_:)` 或 `.custom(...)`，不再需要每次手调 `render`。
+- **RN 动态布局**：支持 `register(_:for:)` / `unregister(_:)` 动态注册和注销占位容器，槽位就绪时自动懒加载并挂载组件视图。
+- **组件生命周期**：除 `bind` / `update` / `unbind` 外，组件按需覆写 `willMount` / `didMount` / `willUnmount` / `didUnmount` / `willAppear` / `didAppear` / `willDisappear` / `didDisappear` / `didLayout`。
+
+完整示例见 [房间区域](Demo/Sources/LiveRoom/Layout/RoomLayoutInfo.swift)、[房间布局](Demo/Sources/LiveRoom/Layout/LiveRoomDefinition.swift) 和 [房间画布](Demo/Sources/LiveRoom/UI/RoomCanvas.swift)。
 
 ## 快速开始
 
@@ -62,36 +67,44 @@ final class MicPanelComponent {
     func makeView() -> UILabel { label }
 }
 
+enum RoomRegion: Hashable { case header, content }
+
 @PageManifest(RoomTitleComponent.self, MicPanelComponent.self)
 struct RoomPage {
     typealias State = RoomState
-    typealias Region = PageColumn
+    typealias Region = RoomRegion
     typealias Content = UIView
 
-    static let content = PageColumn(.top, inset: 16, spacing: 8, safeArea: true)
-
-    @PageLayoutBuilder<PageColumn>
-    static func layout(for state: RoomState) -> [PagePlacement<PageColumn>] {
-        RoomTitleComponent.place(in: content)
-            .styled(.init(alignment: .leading, widthFraction: 0.84))
+    @PageLayoutBuilder<RoomRegion>
+    static func layout(for state: RoomState) -> [PagePlacement<RoomRegion>] {
+        RoomTitleComponent.place(in: .header)
         if state.isLinked {
-            MicPanelComponent.place(in: content)
+            MicPanelComponent.place(in: .content)
         }
     }
 }
 
-func makeHost() -> PageLayoutHost<RoomPage> {
-    let host = PageLayoutHost<RoomPage>()
+func makeHost(stack: UIStackView) -> PageLayoutHost<RoomPage> {
+    let host = PageLayoutHost<RoomPage> { region in
+        switch region {
+        case .header: .stack(stack, order: 0, alignment: .leading)
+        case .content: .stack(stack, order: 1)
+        }
+    }
     host.onMount(RoomTitleComponent.self) { label in
         label.accessibilityTraits.insert(.header)
     }
     return host
 }
 
+func bindHost(_ host: PageLayoutHost<RoomPage>, to runtime: PageRuntime<RoomPage>) {
+    // 在 viewDidLoad 中绑定一次，后续 runtime.apply 自动触发挂载与卸载
+    host.attach(to: runtime)
+}
+
 func renderRoom(_ state: RoomState, session: PageSessionID,
-                runtime: PageRuntime<RoomPage>, host: PageLayoutHost<RoomPage>) throws {
+                runtime: PageRuntime<RoomPage>) throws {
     try runtime.apply(state, session: session)
-    host.render(runtime)
 }
 ```
 

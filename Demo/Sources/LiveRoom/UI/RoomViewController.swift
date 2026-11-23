@@ -65,11 +65,18 @@ final class RoomViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = RoomStyle.background
         RoomStyle.pin(paging, to: view)
+        canvas.attach(to: runtime)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        canvas.viewWillAppear(animated)
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         isRoomVisible = true
+        canvas.viewDidAppear(animated)
         onFirstAppearance?()
         onFirstAppearance = nil
         ownedPlayback?.play()
@@ -79,8 +86,14 @@ final class RoomViewController: UIViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isRoomVisible = false
+        canvas.viewWillDisappear(animated)
         ownedPlayback?.pause()
         stopTicker()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        canvas.viewDidDisappear(animated)
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -105,6 +118,7 @@ final class RoomViewController: UIViewController {
     @discardableResult
     func render(_ state: RoomState, pageOffset: Int? = nil) -> Bool {
         loadViewIfNeeded()
+        canvas.attach(to: runtime)
         let oldStage = runtime.view(for: StageComponent.self)
         do {
             try runtime.apply(state, session: state.room.id)
@@ -116,7 +130,6 @@ final class RoomViewController: UIViewController {
         let previous = self.state
         let roomChanged = previous?.room.id != state.room.id
         self.state = state
-        canvas.render(runtime)
         if roomChanged { paging.showRoom(at: state.index) }
         if pageOffset != nil {
             let reused = oldStage === runtime.view(for: StageComponent.self)

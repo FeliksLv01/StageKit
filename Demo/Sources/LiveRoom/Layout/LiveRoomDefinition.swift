@@ -22,22 +22,22 @@ struct LiveRoomDefinition {
         let native = nativeLayout(for: state)
         guard state.mode == .full, state.activity.usesDynamicLayout else { return native }
         let payload = try DynamicLayout.simulatedResponse(for: native, activity: state.activity)
-        return try DynamicLayout.receive(payload, baseline: native)
+        return try DynamicLayout.receive(payload)
     }
 
     @PageLayoutBuilder<RoomRegion>
     private static func nativeLayout(for state: RoomState) -> [PagePlacement<RoomRegion>] {
         HeaderComponent.place(in: .header)
         StageComponent.place(in: .stage)
-        MessageComponent.place(in: .chat).styled(.init(alignment: .leading, widthFraction: 0.84))
+        MessageComponent.place(in: .chat)
 
         switch state.mode {
         case .preview:
             PreviewToolbarComponent.place(in: .toolbar)
-            PreviewEntranceComponent.place(in: .centerEntrance).styled(.init(alignment: .center))
+            PreviewEntranceComponent.place(in: .centerEntrance)
         case .full:
-            RoomEventWidgetComponent.place(in: .stageTrailing).styled(.init(alignment: .trailing))
-            GiftEffectComponent.place(in: .giftEffect).styled(.init(widthFraction: 0.88, maxWidth: 354, aspectRatio: 1))
+            RoomEventWidgetComponent.place(in: .stageTrailing)
+            GiftEffectComponent.place(in: .giftEffect)
             switch state.room.kind {
             case .video:
                 VideoToolbarComponent.place(in: .toolbar)
