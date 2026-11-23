@@ -1,75 +1,24 @@
-import Foundation
 import PageComponentKit
 
 enum RoomRegion: String, Codable, Hashable {
     case header, aboveStage, stage, belowStage, chat, toolbar
     case stageTopTrailing, stageBottomLeading, stageTrailing, centerEntrance, giftEffect
-}
 
-struct RoomLayoutInfo: Codable {
-    struct Item: Codable {
-        let component: String
-        var region: RoomRegion
-
-        @MainActor
-        init(_ id: PageComponentID, _ region: RoomRegion) {
-            component = id.rawValue
-            self.region = region
+    var layout: PageRegionLayout {
+        let top = PageColumn(.top, inset: 14, offsetY: 6, spacing: 8, safeArea: true, zIndex: 2)
+        let bottom = PageColumn(.bottom, inset: 14, offsetY: -8, spacing: 10, safeArea: true, zIndex: 3)
+        switch self {
+        case .stage: return .init(.init(.fill))
+        case .giftEffect: return .init(.init(.center, zIndex: 1))
+        case .header: return .init(top, order: 0)
+        case .aboveStage: return .init(top, order: 1)
+        case .stageTopTrailing: return .init(top, order: 2)
+        case .belowStage: return .init(bottom, order: 0)
+        case .stageBottomLeading: return .init(bottom, order: 1)
+        case .chat: return .init(bottom, order: 2)
+        case .toolbar: return .init(bottom, order: 3)
+        case .stageTrailing: return .init(.init(.center, inset: 14, offsetY: -24, zIndex: 4))
+        case .centerEntrance: return .init(.init(.center, offsetY: 52, zIndex: 5))
         }
-    }
-
-    struct WidgetSize: Codable {
-        let width: Double
-        let height: Double
-    }
-
-    var items: [Item]
-    var widgetSize: WidgetSize?
-}
-
-@MainActor
-protocol RoomLayoutProviding {
-    func layout(for activity: RoomActivity) -> RoomLayoutInfo
-}
-
-@MainActor
-struct PreviewLayout: RoomLayoutProviding {
-    func layout(for activity: RoomActivity) -> RoomLayoutInfo {
-        RoomLayoutInfo(items: [
-            .init(HeaderComponent.id, .header),
-            .init(StageComponent.id, .stage),
-            .init(MessageComponent.id, .chat),
-            .init(PreviewToolbarComponent.id, .toolbar),
-            .init(PreviewEntranceComponent.id, .centerEntrance),
-        ])
-    }
-}
-
-@MainActor
-struct FullRoomLayout: RoomLayoutProviding {
-    let kind: RoomKind
-
-    func layout(for activity: RoomActivity) -> RoomLayoutInfo {
-        var items: [RoomLayoutInfo.Item] = [
-            .init(HeaderComponent.id, .header),
-            .init(StageComponent.id, .stage),
-            .init(RoomEventWidgetComponent.id, .stageTrailing),
-            .init(GiftEffectComponent.id, .giftEffect),
-        ]
-        switch kind {
-        case .video:
-            items.append(.init(VideoToolbarComponent.id, .toolbar))
-            if activity.linked {
-                items.append(.init(MicComponent.id, .belowStage))
-            }
-        case .voice:
-            items.append(.init(VoiceToolbarComponent.id, .toolbar))
-            items.append(.init(MicComponent.id, .belowStage))
-        case .party:
-            items.append(.init(PartyToolbarComponent.id, .toolbar))
-            items.append(.init(MicComponent.id, .aboveStage))
-        }
-        items.append(.init(MessageComponent.id, .chat))
-        return RoomLayoutInfo(items: items)
     }
 }

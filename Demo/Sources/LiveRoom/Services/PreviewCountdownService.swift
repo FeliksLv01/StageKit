@@ -1,7 +1,16 @@
 import PageComponentKit
 
-final class PreviewCountdownService: PageService {
-    static let duration = 5.0
+@MainActor
+protocol PreviewCountdown: AnyObject {
+    var duration: Double { get }
+    var canAdvance: (() -> Bool)? { get set }
+    var onUpdate: ((Double?) -> Void)? { get set }
+    var onFinish: (() -> Void)? { get set }
+    func reset(enabled: Bool)
+}
+
+final class PreviewCountdownService: PreviewCountdown, PageService {
+    let duration = 5.0
 
     var canAdvance: (() -> Bool)?
     var onUpdate: ((Double?) -> Void)?
@@ -20,10 +29,11 @@ final class PreviewCountdownService: PageService {
     func reset(enabled: Bool = true) {
         stop()
         guard enabled else { return }
-        onUpdate?(Self.duration)
+        let duration = duration
+        onUpdate?(duration)
 
         task = Task { [weak self] in
-            var remaining = Self.duration
+            var remaining = duration
             var previous = ContinuousClock.now
 
             while !Task.isCancelled {
@@ -49,5 +59,13 @@ final class PreviewCountdownService: PageService {
                 }
             }
         }
+    }
+}
+
+extension PageServices {
+    var previewCountdown: PageServiceEntry<any PreviewCountdown> { service() }
+
+    func registerPreviewCountdownService() {
+        previewCountdown.register { PreviewCountdownService() }.scope(.unique)
     }
 }

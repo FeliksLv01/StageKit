@@ -16,7 +16,10 @@ private enum History {
     static var events: [String] = []
 }
 
-private final class Playback: PageService {
+@MainActor
+private protocol Playing: AnyObject {}
+
+private final class Playback: PageService, Playing {
     func start(in session: PageSessionID) { History.events.append("playback.start.\(session.rawValue)") }
     func stop() { History.events.append("playback.stop") }
 }
@@ -32,13 +35,14 @@ private final class MissingService: PageService {
 }
 
 @MainActor
-@PageComponent("main", services: [Playback.self, Conversation.self])
+@PageComponent(services: [Conversation.self])
 private final class MainComponent {
+    @PageInjected private var playback: any Playing
 
     init() { History.events.append("main.init") }
 
     func bind(_ context: PageContext<ScreenState>) {
-        #expect(context.service(Playback.self) != nil)
+        #expect(context.service((any Playing).self) === playback)
         #expect(context.service(Conversation.self) != nil)
         #expect(context.service(MissingService.self) == nil)
         History.events.append("main.bind.\(context.session.rawValue)")
@@ -50,10 +54,10 @@ private final class MainComponent {
 }
 
 @MainActor
-@PageComponent("guest", services: [Playback.self])
+@PageComponent("guest", services: [(any Playing).self])
 private final class GuestComponent {
     func bind(_ context: PageContext<ScreenState>) {
-        #expect(context.service(Playback.self) != nil)
+        #expect(context.service((any Playing).self) != nil)
         #expect(context.service(Conversation.self) == nil)
         History.events.append("guest.bind")
     }
@@ -71,23 +75,33 @@ private final class UnconfiguredComponent {
 
 @MainActor
 @PageManifest(MainComponent.self, GuestComponent.self, UnconfiguredComponent.self)
-private enum TestPage {
+private struct TestPage {
     typealias Content = TestView
     typealias State = ScreenState
 
-    static let services: [PageServiceRegistration] = [
-        .init(Conversation.self, lifetime: .session) { Conversation() },
-        .init(Playback.self) { Playback() },
-    ]
+    func autoRegister(in services: PageServices) {
+        services.service(Conversation.self).register { Conversation() }.scope(.cached)
+        services.service((any Playing).self).register { Playback() }.scope(.shared)
+    }
 
+    @PageLayoutBuilder<Region>
     static func layout(for state: ScreenState) -> [PagePlacement<Region>] {
         switch state {
-        case .empty: []
-        case .collapsed: [.init(MainComponent.id, in: .main)]
-        case .expanded: [.init(MainComponent.id, in: .main), .init(GuestComponent.id, in: .overlay)]
-        case .moved: [.init(MainComponent.id, in: .overlay)]
-        case .duplicate: [.init(MainComponent.id, in: .main), .init(MainComponent.id, in: .overlay)]
-        case .missingDependency: [.init(UnconfiguredComponent.id, in: .main)]
+        case .empty:
+            []
+        case .collapsed, .expanded:
+            MainComponent.place(in: .main)
+            if state == .expanded {
+                GuestComponent.place(in: .overlay)
+            }
+        case .moved:
+            MainComponent.place(in: .overlay)
+        case .duplicate:
+            for region in [Region.main, .overlay] {
+                MainComponent.place(in: region)
+            }
+        case .missingDependency:
+            UnconfiguredComponent.place(in: .main)
         }
     }
 }
@@ -98,23 +112,23 @@ struct PageRuntimeTests {
     @Test
     func changesInLayoutReuseComponentsAndSharedServices() throws {
         History.events = []
-        let runtime = try PageRuntime<TestPage>()
-        #expect(runtime.service(Playback.self) == nil)
+        let runtime = try PageRuntime(TestPage())
+        #expect(runtime.service((any Playing).self) == nil)
 
         try runtime.apply(.collapsed, session: "A")
-        let playback = try #require(runtime.service(Playback.self))
-        #expect(History.events == ["conversation.start.A", "playback.start.A", "main.init", "main.bind.A"])
+        let playback = try #require(runtime.service((any Playing).self))
+        #expect(History.events == ["main.init", "playback.start.A", "conversation.start.A", "main.bind.A"])
 
         History.events = []
         try runtime.apply(.expanded, session: "A")
         try runtime.apply(.moved, session: "A")
-        #expect(runtime.service(Playback.self) === playback)
-        #expect(runtime.placements == [.init(MainComponent.id, in: .overlay)])
+        #expect(runtime.service((any Playing).self) === playback)
+        #expect(runtime.placements == [.init(MainComponent.self, in: .overlay)])
         #expect(History.events == ["main.update", "guest.bind", "guest.unbind", "main.update"])
 
         History.events = []
         try runtime.apply(.empty, session: "A")
-        #expect(runtime.service(Playback.self) == nil)
+        #expect(runtime.service((any Playing).self) == nil)
         #expect(runtime.service(Conversation.self) != nil)
         try runtime.close()
         #expect(runtime.service(Conversation.self) == nil)
@@ -124,19 +138,19 @@ struct PageRuntimeTests {
     @Test
     func switchingSessionsUnbindsBeforeStoppingServicesAndReusesComponent() throws {
         History.events = []
-        let runtime = try PageRuntime<TestPage>()
+        let runtime = try PageRuntime(TestPage())
         try runtime.apply(.collapsed, session: "A")
 
-        let initialView = try #require(runtime.view(for: MainComponent.id))
-        let initialPlayback = try #require(runtime.service(Playback.self))
+        let initialView = try #require(runtime.view(for: MainComponent.self))
+        let initialPlayback = try #require(runtime.service((any Playing).self))
         History.events = []
         try runtime.apply(.collapsed, session: "B")
-        #expect(runtime.view(for: MainComponent.id) === initialView)
-        #expect(runtime.service(Playback.self) !== initialPlayback)
+        #expect(runtime.view(for: MainComponent.self) === initialView)
+        #expect(runtime.service((any Playing).self) !== initialPlayback)
         #expect(runtime.session == "B")
         #expect(History.events == [
             "main.unbind", "playback.stop", "conversation.stop",
-            "conversation.start.B", "playback.start.B", "main.bind.B",
+            "playback.start.B", "conversation.start.B", "main.bind.B",
         ])
 
         History.events = []
@@ -147,9 +161,21 @@ struct PageRuntimeTests {
     }
 
     @Test
+    func staticPlacementAndDynamicIDResolveTheSameMountedView() throws {
+        let runtime = try PageRuntime(TestPage())
+        try runtime.apply(.collapsed, session: "A")
+        let native = PagePlacement(MainComponent.self, in: Region.main)
+        let decoded = PagePlacement(PageComponentID("main"), in: Region.main)
+        let view = try #require(runtime.view(for: MainComponent.self))
+        #expect(native == decoded)
+        #expect(runtime.view(for: decoded) === view)
+        #expect(runtime.view(for: GuestComponent.self) == nil)
+    }
+
+    @Test
     func invalidConfigurationsLeaveCurrentSessionUntouched() throws {
         History.events = []
-        let runtime = try PageRuntime<TestPage>()
+        let runtime = try PageRuntime(TestPage())
         try runtime.apply(.collapsed, session: "A")
 
         History.events = []
@@ -160,7 +186,7 @@ struct PageRuntimeTests {
             try runtime.apply(.missingDependency, session: "B")
         }
         #expect(runtime.session == "A")
-        #expect(runtime.placements == [.init(MainComponent.id, in: .main)])
+        #expect(runtime.placements == [.init(MainComponent.self, in: .main)])
         #expect(History.events.isEmpty)
         try runtime.close()
     }

@@ -100,10 +100,11 @@ final class RoomStore {
 }
 
 struct RoomState {
+    let index: Int
+    let count: Int
     let room: Room
     let mode: RoomMode
     let activity: RoomActivity
-    let layout: RoomLayoutInfo
     let playback: RoomPlaybackResource
 }
 

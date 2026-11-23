@@ -1,12 +1,15 @@
 import PageComponentKit
 import UIKit
 
-@PageComponent("header")
+@PageComponent
 final class HeaderComponent {
     private lazy var view = RoomHeaderView()
 
-    func update(_ state: RoomState) { view.update(room: state.room, mode: state.mode) }
-    func makeView() -> UIView { view }
+    func update(_ state: RoomState) {
+        view.update(room: state.room, mode: state.mode)
+        view.updatePage(mode: state.mode, index: state.index, total: state.count)
+    }
+    func makeView() -> RoomHeaderView { view }
 }
 
 @PageComponent("messages")
@@ -22,10 +25,10 @@ final class MessageComponent {
         renderedRoom = state.room.id
     }
 
-    func makeView() -> UIView { view }
+    func makeView() -> RoomChatFeedView { view }
 }
 
-@PageComponent("mic")
+@PageComponent
 final class MicComponent {
     private lazy var label = {
         let label = RoomStyle.label(size: 13, weight: .semibold)

@@ -154,7 +154,11 @@ final class RoomPlaybackResource {
 }
 
 @MainActor
-final class RoomPlaybackService: PageService {
+protocol RoomPlaybackAttaching: AnyObject {
+    func attach(_ resource: RoomPlaybackResource, in room: PageSessionID, to host: UIView)
+}
+
+final class RoomPlaybackService: RoomPlaybackAttaching, PageService {
     private var session: PageSessionID?
 
     func start(in session: PageSessionID) {
@@ -172,5 +176,13 @@ final class RoomPlaybackService: PageService {
         backdrop.frame = host.bounds
         backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         host.insertSubview(backdrop, at: 0)
+    }
+}
+
+extension PageServices {
+    var roomPlayback: PageServiceEntry<any RoomPlaybackAttaching> { service() }
+
+    func registerRoomPlaybackService() {
+        roomPlayback.register { RoomPlaybackService() }.scope(.cached)
     }
 }

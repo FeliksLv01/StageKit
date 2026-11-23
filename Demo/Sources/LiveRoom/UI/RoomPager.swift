@@ -57,7 +57,7 @@ final class RoomPager: UIView, UICollectionViewDataSource, UICollectionViewDeleg
 
     func setContentInsets(_ insets: UIEdgeInsets) {
         contentInsets = insets
-        page.setContentInsets(insets)
+        page.layoutMargins = insets
         updateVisibleCells()
     }
 

@@ -19,20 +19,42 @@ final class RoomViewController: UIViewController {
     private var latestEvent = ""
     private weak var inspector: RoomInfoSheet?
 
-    private lazy var canvas = RoomCanvas()
+    private lazy var canvas: RoomCanvas = {
+        let canvas = RoomCanvas.roomHost()
+        canvas.onMount(HeaderComponent.self) { [weak self] header in
+            header.onAction = { [weak self] in self?.handleHeader($0) }
+        }
+        canvas.onMount(RoomEventWidgetComponent.self) { [weak self] widget in
+            widget.onOpen = { [weak self] in self?.showRoomEvent() }
+        }
+        canvas.onMount(PreviewEntranceComponent.self) { [weak self] entrance in
+            entrance.onEnter = { [weak self] in self?.onAction?(.enter) }
+            entrance.canAdvance = { [weak self] in self?.canAdvance == true }
+        }
+        let attachToolbar: (RoomControlsView) -> Void = { [weak self] view in
+            view.onAction = { [weak self, weak view] action in
+                self?.handleControl(action, sendGift: view?.onSendGift)
+            }
+            view.setMenu(UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] complete in
+                guard let self, let state else { return complete([]) }
+                complete(makeMenu(for: state).children)
+            }]))
+        }
+        canvas.onMount(PreviewToolbarComponent.self, perform: attachToolbar)
+        canvas.onMount(VideoToolbarComponent.self, perform: attachToolbar)
+        canvas.onMount(VoiceToolbarComponent.self, perform: attachToolbar)
+        canvas.onMount(PartyToolbarComponent.self, perform: attachToolbar)
+        return canvas
+    }()
     private lazy var paging = {
         let view = RoomPager(page: canvas, rooms: rooms, mode: mode)
         view.onPage = { [weak self] offset in self?.onAction?(.page(offset)) }
         return view
     }()
-    init(mode: RoomMode, rooms: [Room]) {
+    init(mode: RoomMode, rooms: [Room], runtime: PageRuntime<LiveRoomDefinition>) {
         self.mode = mode
         self.rooms = rooms
-        do {
-            runtime = try PageRuntime()
-        } catch {
-            preconditionFailure("Invalid live room manifest: \(error)")
-        }
+        self.runtime = runtime
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -66,17 +88,13 @@ final class RoomViewController: UIViewController {
         paging.setContentInsets(view.safeAreaInsets)
     }
 
-    private var toolbarPlacement: PageComponentID? {
-        runtime.placements.first { $0.region == .toolbar }?.component
+    private var toolbarPlacement: PagePlacement<RoomRegion>? {
+        runtime.placements.first { $0.region == .toolbar }
     }
 
-    private var toolbar: RoomControlsView? {
-        guard let toolbarPlacement else { return nil }
-        return runtime.view(for: toolbarPlacement) as? RoomControlsView
-    }
-
-    private var entrance: PreviewEntranceView? {
-        runtime.view(for: PreviewEntranceComponent.id) as? PreviewEntranceView
+    private var canAdvance: Bool {
+        isRoomVisible && view.window?.windowScene?.activationState == .foregroundActive
+            && presentedViewController == nil && !paging.isPaging
     }
 
     private var ownedPlayback: RoomPlaybackResource? {
@@ -85,9 +103,9 @@ final class RoomViewController: UIViewController {
     }
 
     @discardableResult
-    func render(_ state: RoomState, index: Int, total: Int, pageOffset: Int? = nil) -> Bool {
+    func render(_ state: RoomState, pageOffset: Int? = nil) -> Bool {
         loadViewIfNeeded()
-        let oldStage = runtime.view(for: StageComponent.id)
+        let oldStage = runtime.view(for: StageComponent.self)
         do {
             try runtime.apply(state, session: state.room.id)
         } catch {
@@ -99,36 +117,16 @@ final class RoomViewController: UIViewController {
         let roomChanged = previous?.room.id != state.room.id
         self.state = state
         canvas.render(runtime)
-        if roomChanged { paging.showRoom(at: index) }
-        if let header = runtime.view(for: HeaderComponent.id) as? RoomHeaderView {
-            header.updatePage(mode: mode, index: index, total: total)
-            header.onAction = { [weak self] in self?.handleHeader($0) }
-        }
-        if let widget = runtime.view(for: RoomEventWidgetComponent.id) as? RoomEventWidgetView {
-            widget.onOpen = { [weak self] in self?.showRoomEvent() }
-        }
-        entrance?.onEnter = { [weak self] in self?.onAction?(.enter) }
-        entrance?.canAdvance = { [weak self] in
-            guard let self else { return false }
-            return isRoomVisible && view.window?.windowScene?.activationState == .foregroundActive
-                && presentedViewController == nil && !paging.isPaging
-        }
-        if roomChanged ||
-            previous?.activity.usesDynamicLayout != state.activity.usesDynamicLayout ||
-            previous?.activity.showsWidget != state.activity.showsWidget ||
-            previous?.activity.simulatesChat != state.activity.simulatesChat {
-            toolbar?.onAction = { [weak self] in self?.handleControl($0) }
-            toolbar?.setMenu(makeMenu(for: state))
-        }
+        if roomChanged { paging.showRoom(at: state.index) }
         if pageOffset != nil {
-            let reused = oldStage === runtime.view(for: StageComponent.id)
+            let reused = oldStage === runtime.view(for: StageComponent.self)
             setEvent(reused ? "切房复用舞台组件 · 已绑定新房间" : "切房创建舞台组件")
         }
         return true
     }
 
     func resetCountdown(enabled: Bool) {
-        entrance?.countdown?.reset(enabled: enabled)
+        runtime.view(for: PreviewEntranceComponent.self)?.onReset?(enabled)
     }
 
     func setEvent(_ message: String) {
@@ -136,17 +134,8 @@ final class RoomViewController: UIViewController {
         inspector?.updateDetail(diagnostics)
     }
 
-    func holdStageSnapshot() -> UIView? { canvas.holdStageSnapshot() }
-
-    func releaseRoom() {
-        stopTicker()
-        do {
-            try runtime.close()
-            canvas.render(runtime)
-            state = nil
-        } catch {
-            setEvent("关闭房间失败 · \(error)")
-        }
+    func holdStageSnapshot() -> UIView? {
+        canvas.snapshot(of: runtime.view(for: StageComponent.self))
     }
 
     private func startTicker() {
@@ -171,12 +160,12 @@ final class RoomViewController: UIViewController {
     }
 
     private var diagnostics: String {
-        guard let playback = state?.playback, let stage = runtime.view(for: StageComponent.id) else { return latestEvent }
+        guard let playback = state?.playback, let stage = runtime.view(for: StageComponent.self) else { return latestEvent }
         return """
         舞台组件  \(stage.accessibilityValue ?? "—")
         背景视图  \(playback.backdropID)
         播放资源  \(playback.id)
-        底栏组件  \(toolbarPlacement?.rawValue ?? "—")
+        底栏组件  \(toolbarPlacement?.component.rawValue ?? "—")
         \(playback.status)
 
         \(latestEvent)
@@ -206,11 +195,11 @@ final class RoomViewController: UIViewController {
         showInfo(heading: event.title, detail: event.detail, id: "room.event-widget.detail")
     }
 
-    var giftService: RoomGiftService? {
-        runtime.service(RoomGiftService.self)
+    var giftService: (any RoomGifting)? {
+        runtime.service(\.roomGifting)
     }
 
-    private func handleControl(_ action: RoomControlsView.Action) {
+    private func handleControl(_ action: RoomControlsView.Action, sendGift: (() -> Void)?) {
         switch action {
         case .compose:
             showTextInput(title: "发一条消息", placeholder: "说点什么…", actionTitle: "发送", id: "room.message.input") { [weak self] text in
@@ -223,7 +212,7 @@ final class RoomViewController: UIViewController {
                 self?.onAction?(.send("点歌 · \(text.prefix(100))"))
             }
         case .gift:
-            guard let sendGift = toolbar?.onSendGift else { return }
+            guard let sendGift else { return }
             let dialog = UIAlertController(title: "礼物", message: "给主播送一朵小花", preferredStyle: .actionSheet)
             dialog.addAction(UIAlertAction(title: "送小花", style: .default) { _ in sendGift() })
             dialog.addAction(UIAlertAction(title: "取消", style: .cancel))

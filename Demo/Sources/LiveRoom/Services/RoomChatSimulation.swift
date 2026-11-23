@@ -1,4 +1,14 @@
-final class RoomChatSimulation {
+import PageComponentKit
+
+@MainActor
+protocol RoomChatSimulating: AnyObject {
+    func start(in room: Room, onMessages: @escaping ([RoomMessage]) -> Void)
+    func stop()
+}
+
+final class RoomChatSimulation: RoomChatSimulating, PageService {
+    func start(in session: PageSessionID) {}
+
     private var task: Task<Void, Never>?
 
     private static let viewers = [
@@ -66,5 +76,13 @@ final class RoomChatSimulation {
         case .party:
             ["下一轮我也想点歌", "谁点的这首，好会选", "投票给经典老歌", "大家一起唱副歌"]
         }
+    }
+}
+
+extension PageServices {
+    var roomMessages: PageServiceEntry<any RoomChatSimulating> { service() }
+
+    func registerRoomChatSimulation() {
+        roomMessages.register { RoomChatSimulation() }.scope(.cached)
     }
 }

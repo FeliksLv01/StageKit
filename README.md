@@ -10,15 +10,16 @@
 | --- | --- |
 | 提供视图、绑定业务上下文、处理状态更新 | `PageComponent` |
 | 声明可用组件、Service 及每种页面状态的布局 | `PageDefinition` |
-| 表示组件所在区域和区域内的顺序 | `PagePlacement` |
+| 声明区域、顺序、尺寸、对齐和间距 | `PagePlacement`、`PagePlacementStyle` |
+| 根据区域布局创建 UIKit 容器、复用视图、更新约束 | `PageLayoutHost` |
 | 提供播放、计时、事件流等会话能力 | `PageService` |
 | 对比新旧布局，装配组件和 Service | `PageRuntime` |
 
 `@PageComponent` 生成协议遵循、组件 ID 和 Service 依赖声明。`@PageManifest` 生成页面协议遵循和组件注册，编译器检查各组件的状态类型和内容类型是否匹配。布局可以由本地代码生成，也可以由业务层把 JSON 转成 `PagePlacement`。
 
-`@PageComponent("mic-panel")` 里的 `"mic-panel"` 是业务给麦位组件选的稳定 ID。运行时用组件 ID 匹配布局和注册表。本地布局直接引用 `MicPanelComponent.id`，Demo 的动态布局 JSON 则使用对应的字符串。
+组件可以直接标注 `@PageComponent`。宏会去掉类名末尾的 `Component`，将驼峰名称转成小写连字符 ID，例如 `PreviewEntranceComponent.id.rawValue` 为 `"preview-entrance"`。静态布局直接写 `.init(PreviewEntranceComponent.self, in: .centerEntrance)`，运行时负责组件的匹配和复用。如果动态布局已经约定了其他 ID，或需要在类改名后继续兼容旧 JSON，可以显式指定，例如 `@PageComponent("toolbar.video")`。
 
-宿主通过 `runtime.view(for: MicPanelComponent.id)` 获取已装配的视图，再根据 `Region` 和顺序挂到对应区域。UIKit Demo 的 [RoomCanvas](Demo/Sources/LiveRoom/UI/RoomCanvas.swift) 展示了多区域挂载。
+UIKit 宿主 `PageLayoutHost` 根据区域描述创建列、挂载视图和维护约束。静态页面可以直接以 `PageColumn` 作为区域类型。需要与 JSON 共用稳定区域名时，可以使用业务枚举。用穷尽的 `switch` 返回每个区域的锚点、边距和排列顺序，编译器会提示尚未配置的枚举分支。组件的位置和尺寸可以随 placement 一起变化。完整示例见 [房间区域](Demo/Sources/LiveRoom/Layout/RoomLayoutInfo.swift) 和 [房间布局](Demo/Sources/LiveRoom/Layout/LiveRoomDefinition.swift)。
 
 ## 快速开始
 
@@ -26,7 +27,7 @@
 
 示例沿用 Demo 的 target 设置，将 Xcode 的 `SWIFT_DEFAULT_ACTOR_ISOLATION` 设为 `MainActor`。如果业务 target 用 SwiftPM 管理，可以在 target 的 `swiftSettings` 里添加 `.defaultIsolation(MainActor.self)`。
 
-下面的页面始终显示标题，连麦时在同一个区域插入麦位。宿主持有一份 `PageRuntime<RoomPage>`，状态变化时调用 `renderRoom`。
+下面的页面始终显示标题，连麦时在同一个区域插入麦位。宿主用 `try PageRuntime(RoomPage())` 创建运行时，状态变化时调用 `renderRoom`。
 
 ```swift
 import PageComponentKit
@@ -37,11 +38,7 @@ struct RoomState {
     let isLinked: Bool
 }
 
-nonisolated enum RoomRegion: Hashable {
-    case content
-}
-
-@PageComponent("room-title")
+@PageComponent
 final class RoomTitleComponent {
     private lazy var label = UILabel()
 
@@ -49,10 +46,10 @@ final class RoomTitleComponent {
         label.text = state.title
     }
 
-    func makeView() -> UIView { label }
+    func makeView() -> UILabel { label }
 }
 
-@PageComponent("mic-panel")
+@PageComponent
 final class MicPanelComponent {
     typealias State = RoomState
 
@@ -62,48 +59,45 @@ final class MicPanelComponent {
         return label
     }()
 
-    func makeView() -> UIView { label }
+    func makeView() -> UILabel { label }
 }
 
 @PageManifest(RoomTitleComponent.self, MicPanelComponent.self)
 struct RoomPage {
     typealias State = RoomState
-    typealias Region = RoomRegion
+    typealias Region = PageColumn
     typealias Content = UIView
 
-    static func layout(for state: RoomState) -> [PagePlacement<Region>] {
-        var placements: [PagePlacement<Region>] = [
-            .init(RoomTitleComponent.id, in: .content)
-        ]
+    static let content = PageColumn(.top, inset: 16, spacing: 8, safeArea: true)
+
+    @PageLayoutBuilder<PageColumn>
+    static func layout(for state: RoomState) -> [PagePlacement<PageColumn>] {
+        RoomTitleComponent.place(in: content)
+            .styled(.init(alignment: .leading, widthFraction: 0.84))
         if state.isLinked {
-            placements.append(.init(MicPanelComponent.id, in: .content))
+            MicPanelComponent.place(in: content)
         }
-        return placements
     }
 }
 
-func renderRoom(
-    _ state: RoomState,
-    session: PageSessionID,
-    runtime: PageRuntime<RoomPage>,
-    in stack: UIStackView
-) throws {
-    try runtime.apply(state, session: session)
+func makeHost() -> PageLayoutHost<RoomPage> {
+    let host = PageLayoutHost<RoomPage>()
+    host.onMount(RoomTitleComponent.self) { label in
+        label.accessibilityTraits.insert(.header)
+    }
+    return host
+}
 
-    let views = runtime.placements.compactMap { runtime.view(for: $0.component) }
-    for view in stack.arrangedSubviews where !views.contains(view) {
-        view.removeFromSuperview()
-    }
-    for (index, view) in views.enumerated() {
-        if stack.arrangedSubviews.indices.contains(index),
-           stack.arrangedSubviews[index] === view {
-            continue
-        }
-        stack.removeArrangedSubview(view)
-        stack.insertArrangedSubview(view, at: index)
-    }
+func renderRoom(_ state: RoomState, session: PageSessionID,
+                runtime: PageRuntime<RoomPage>, host: PageLayoutHost<RoomPage>) throws {
+    try runtime.apply(state, session: session)
+    host.render(runtime)
 }
 ```
+
+`@PageLayoutBuilder` 支持 `if`、`switch`、`for` 和已有的 placement 数组。同一区域内的组件按声明顺序排列。页面也可以直接返回 `[PagePlacement<Region>]`。
+
+组件的 `makeView()` 可以返回具体的 UIKit 类型。上例中 `onMount` 的参数会推导为 `UILabel`。视图首次挂入宿主或从其他宿主返回时触发回调，同一宿主内的状态更新、排序和尺寸变化沿用原回调。
 
 默认隔离由 target 提供，宏负责生成协议遵循。使用默认非隔离的 target 时，可在组件和页面定义上显式标注 `@MainActor`。
 
@@ -111,11 +105,46 @@ func renderRoom(
 
 - **同一个会话内更新布局**。同 ID 的组件及其视图继续使用，运行时调用 `update`。新出现的组件执行 `bind`，移除的组件执行 `unbind`。
 - **切换会话**。例如全屏页从 A 房滑到 B 房，同 ID 的组件和视图仍可保留。运行时先解绑旧会话，再用新状态和新 Service 重新执行 `bind`。
-- **关闭页面**。宿主调用 `runtime.close()`，释放组件并停止当前 Service。
+- **关闭页面**。宿主调用 `runtime.close()` 解绑组件并停止当前 Service。需要继续展示空宿主时，用 `host.render(runtime)` 卸载之前的视图和约束。
 
-Service 按类型注册和查询。组件通过 `@PageComponent(..., services: [...])` 声明依赖，在 `bind` 里用 `context.service(RoomGiftService.self)` 获取。业务层可以用 `runtime.service(RoomGiftService.self)` 拿到当前会话的实例。`.whileUsed` 在最后一个使用者移除后停止，`.session` 运行到会话切换或关闭。
+## 按业务协议注入 Service
 
-Service 可以暴露 Combine Publisher。例如 [RoomGiftService](Demo/Sources/LiveRoom/Services/RoomGiftService.swift) 发布送礼事件，礼物组件订阅后播放动效，业务层订阅后将同一事件写入评论。
+业务方定义协议，在实现文件中扩展 `PageServices` 提供注册方法，由页面定义的实例方法 `autoRegister(in:)` 统一调用。运行时初始化时装配工厂，首次读取依赖时才创建实例。需要响应会话开始和结束的实现类遵循 `PageService`。
+
+```swift
+@MainActor
+protocol RoomGifting: AnyObject {
+    var sentGifts: AnyPublisher<RoomGiftEvent, Never> { get }
+    func send(_ gift: RoomGift)
+}
+
+extension PageServices {
+    var roomGifting: PageServiceEntry<any RoomGifting> { service() }
+
+    func registerRoomGiftService() {
+        roomGifting.register { RoomGiftService() }.scope(.shared)
+    }
+}
+
+extension LiveRoomDefinition {
+    func autoRegister(in services: PageServices) {
+        services.registerRoomGiftService()
+        // 在这里调用其他能力的注册方法
+    }
+}
+```
+
+在组件里写 `@PageInjected(\.roomGifting) private var gifts`，Swift 从注册属性推导协议类型。组件可以在绑定后用 `gifts.send(.flower)` 送礼，也可以订阅 `gifts.sentGifts`。宏从注入声明收集依赖，页面在应用布局前校验注册是否齐全。宿主通过 `runtime.service(\.roomGifting)` 查询当前会话可用的共享实例。完整示例见 [RoomGiftService](Demo/Sources/LiveRoom/Services/RoomGiftService.swift) 和 [GiftEffectComponent](Demo/Sources/LiveRoom/Components/RoomOverlayComponents.swift)。
+
+同一协议可以有多个命名注册项，组件用 KeyPath 选定其中一个，每项独立管理 scope。协议只有一个注册项时，也可以用 `@PageInjected private var gifts: any RoomGifting` 或 `runtime.service((any RoomGifting).self)`；有多个匹配项时，按类型查询返回 `nil`，只按类型声明必需依赖的组件会在装配时报告歧义。
+
+| Scope | 共享与停止时机 | 直播间示例 |
+| --- | --- | --- |
+| `.unique` | 每个注入属性在一次组件绑定期间持有自己的实例，解绑后停止。页面级查询返回 `nil` | 预览入口的倒计时 |
+| `.shared`（默认） | 当前会话内共享，最后一个声明该依赖的组件卸载后停止。同一次布局更新中有新组件接手时沿用原实例 | 工具栏和动效组件的送礼事件 |
+| `.cached` | 当前会话内共享，即使布局中已无组件使用，也保留到切换会话或关闭页面 | 播放服务和模拟 IM 服务 |
+
+每个 runtime 独立管理会话。Demo 的预览和全屏控制器由同一个直播间宿主传入 runtime，因此同房转场可以复用服务和视图。切房时会先解绑旧组件，再为新会话绑定依赖。宿主即使还持有旧服务的引用，runtime 也会按时调用其 `stop()`。
 
 ## 运行 UIKit Demo
 

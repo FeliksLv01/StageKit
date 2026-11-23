@@ -1,7 +1,7 @@
 import UIKit
 
 final class PreviewEntranceView: UIButton {
-    weak var countdown: PreviewCountdownService?
+    var onReset: ((Bool) -> Void)?
     var canAdvance: (() -> Bool)?
     var onEnter: (() -> Void)?
 
@@ -75,8 +75,8 @@ final class PreviewEntranceView: UIButton {
         updateWave()
     }
 
-    func setRemaining(_ remaining: Double?) {
-        fillFraction = remaining.map { CGFloat(1 - $0 / PreviewCountdownService.duration) } ?? 0
+    func setRemaining(_ remaining: Double?, progress: Double = 0) {
+        fillFraction = CGFloat(progress)
         updateWave()
 
         let seconds = remaining.map { Int(ceil($0)) }

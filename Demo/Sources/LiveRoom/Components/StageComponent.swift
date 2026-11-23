@@ -1,9 +1,9 @@
 import PageComponentKit
 import UIKit
 
-@PageComponent("stage", services: [RoomPlaybackService.self])
+@PageComponent
 final class StageComponent {
-    private var playbackService: RoomPlaybackService?
+    @PageInjected(\.roomPlayback) private var playbackService
     private var resource: RoomPlaybackResource?
 
     private lazy var host = {
@@ -11,17 +11,17 @@ final class StageComponent {
         view.backgroundColor = RoomStyle.background
         view.accessibilityIdentifier = "stage.host"
         view.accessibilityValue = DemoID.make()
+        RoomStyle.pin(RoomScrimView(), to: view)
         return view
     }()
 
     func bind(_ context: PageContext<RoomState>) {
-        playbackService = context.service(RoomPlaybackService.self)
         update(context.state)
         context.state.playback.play()
     }
 
     func update(_ state: RoomState) {
-        playbackService?.attach(state.playback, in: state.room.id, to: host)
+        playbackService.attach(state.playback, in: state.room.id, to: host)
         state.playback.setSource(state.activity.mediaURL, for: state.room)
         resource = state.playback
     }
@@ -32,7 +32,6 @@ final class StageComponent {
             backdrop.removeFromSuperview()
         }
         resource = nil
-        playbackService = nil
     }
 
     func makeView() -> UIView { host }

@@ -22,7 +22,13 @@ struct RoomGiftEvent {
     let gift: RoomGift
 }
 
-final class RoomGiftService: PageService {
+@MainActor
+protocol RoomGifting: AnyObject {
+    var sentGifts: AnyPublisher<RoomGiftEvent, Never> { get }
+    func send(_ gift: RoomGift)
+}
+
+final class RoomGiftService: RoomGifting, PageService {
     private var session: PageSessionID?
     private let subject = PassthroughSubject<RoomGiftEvent, Never>()
 
@@ -41,5 +47,13 @@ final class RoomGiftService: PageService {
     func send(_ gift: RoomGift) {
         guard let session else { return }
         subject.send(RoomGiftEvent(session: session, gift: gift))
+    }
+}
+
+extension PageServices {
+    var roomGifting: PageServiceEntry<any RoomGifting> { service() }
+
+    func registerRoomGiftService() {
+        roomGifting.register { RoomGiftService() }.scope(.shared)
     }
 }

@@ -10,7 +10,7 @@ final class RoomEventWidgetComponent {
         view.update(state.room.kind)
     }
 
-    func makeView() -> UIView { view }
+    func makeView() -> RoomEventWidgetView { view }
 }
 
 final class RoomEventWidgetView: UIButton {
@@ -55,13 +55,14 @@ final class RoomEventWidgetView: UIButton {
     }
 }
 
-@PageComponent("gift-effect", services: [RoomGiftService.self])
+@PageComponent
 final class GiftEffectComponent {
+    @PageInjected(\.roomGifting) private var gifts
     private lazy var view = PackedAlphaGiftView()
     private var giftSubscription: AnyCancellable?
 
     func bind(_ context: PageContext<RoomState>) {
-        giftSubscription = context.service(RoomGiftService.self)?.sentGifts.sink { [weak self] event in
+        giftSubscription = gifts.sentGifts.sink { [weak self] event in
             guard let self,
                   let url = Bundle.main.url(forResource: event.gift.effectResource, withExtension: "mp4") else { return }
             view.play(url)
@@ -74,5 +75,5 @@ final class GiftEffectComponent {
         view.stop()
     }
 
-    func makeView() -> UIView { view }
+    func makeView() -> PackedAlphaGiftView { view }
 }

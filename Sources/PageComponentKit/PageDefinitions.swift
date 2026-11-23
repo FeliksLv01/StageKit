@@ -1,6 +1,6 @@
-@attached(member, names: named(id), named(requiredServices))
+@attached(member, names: named(id), named(requiredServices), named(serviceDependencies), named(pageInjections))
 @attached(extension, conformances: PageComponent)
-public macro PageComponent(_ id: String, services: [any PageService.Type] = []) =
+public macro PageComponent(_ id: String? = nil, services: [Any.Type] = []) =
     #externalMacro(module: "PageComponentKitMacros", type: "PageComponentMacro")
 
 @attached(member, names: named(components))
@@ -31,50 +31,37 @@ public struct PageSessionID: Hashable, Sendable, ExpressibleByStringLiteral {
 public struct PagePlacement<Region: Hashable>: Equatable {
     public let region: Region
     public let component: PageComponentID
+    public var style = PagePlacementStyle()
+
+    @MainActor
+    public init<Component: PageComponent>(_ component: Component.Type, in region: Region) {
+        self.init(component.id, in: region)
+    }
 
     public init(_ component: PageComponentID, in region: Region) {
         self.region = region
         self.component = component
     }
-}
 
-@MainActor
-public protocol PageService: AnyObject {
-    func start(in session: PageSessionID)
-    func stop()
-}
-
-public struct PageServiceRegistration {
-    public enum Lifetime {
-        case whileUsed
-        case session
+    public func styled(_ style: PagePlacementStyle) -> Self {
+        var placement = self
+        placement.style = style
+        return placement
     }
-
-    let type: any PageService.Type
-    let lifetime: Lifetime
-    let make: @MainActor () -> any PageService
-
-    public init<Service: PageService>(
-        _ type: Service.Type,
-        lifetime: Lifetime = .whileUsed,
-        make: @escaping @MainActor () -> Service
-    ) {
-        self.type = type
-        self.lifetime = lifetime
-        self.make = make
-    }
-
-    var key: ObjectIdentifier { ObjectIdentifier(type) }
 }
 
 @MainActor
 public struct PageContext<State> {
     public let session: PageSessionID
     public let state: State
-    let services: [ObjectIdentifier: any PageService]
+    let resolver: PageServiceResolver
 
-    public func service<Service: PageService>(_ type: Service.Type) -> Service? {
-        services[ObjectIdentifier(type)] as? Service
+    public func service<Service>(_ type: Service.Type) -> Service? {
+        resolver.service(type)
+    }
+
+    public func service<Service>(_ path: KeyPath<PageServices, PageServiceEntry<Service>>) -> Service? {
+        resolver.service(path)
     }
 }
 
@@ -84,7 +71,9 @@ public protocol PageComponent: AnyObject {
     associatedtype Content
 
     static var id: PageComponentID { get }
-    static var requiredServices: [any PageService.Type] { get }
+    static var requiredServices: [Any.Type] { get }
+    static var serviceDependencies: [PageServiceDependency] { get }
+    var pageInjections: [any PageInjection] { get }
 
     init()
     func bind(_ context: PageContext<State>)
@@ -94,7 +83,9 @@ public protocol PageComponent: AnyObject {
 }
 
 public extension PageComponent {
-    static var requiredServices: [any PageService.Type] { [] }
+    static var requiredServices: [Any.Type] { [] }
+    static var serviceDependencies: [PageServiceDependency] { [] }
+    var pageInjections: [any PageInjection] { [] }
 
     func bind(_ context: PageContext<State>) {
         update(context.state)
@@ -106,20 +97,32 @@ public extension PageComponent {
 
 public struct PageComponentRegistration<State, Content> {
     let id: PageComponentID
-    let requiredServices: [any PageService.Type]
+    let requiredServices: [PageServiceDependency]
     let make: @MainActor () -> ActivePageComponent<State, Content>
 
     @MainActor
     public init<Component: PageComponent>(_ type: Component.Type) where Component.State == State, Component.Content == Content {
+        self.init(type, content: { $0 })
+    }
+
+    @MainActor
+    public init<Component: PageComponent>(_ type: Component.Type,
+        content: @escaping @MainActor (Component.Content) -> Content
+    ) where Component.State == State {
         id = type.id
-        requiredServices = type.requiredServices
+        requiredServices = type.requiredServices.map(PageServiceDependency.init) + type.serviceDependencies
         make = {
             let component = Component()
             return ActivePageComponent(
+                componentType: ObjectIdentifier(type),
+                injections: component.pageInjections,
                 bind: component.bind,
                 update: component.update,
                 unbind: component.unbind,
-                makeView: component.makeView
+                makeView: {
+                    let view = component.makeView()
+                    return (view, content(view))
+                }
             )
         }
     }
@@ -127,11 +130,14 @@ public struct PageComponentRegistration<State, Content> {
 
 @MainActor
 struct ActivePageComponent<State, Content> {
+    let componentType: ObjectIdentifier
+    let injections: [any PageInjection]
     let bind: @MainActor (PageContext<State>) -> Void
     let update: @MainActor (State) -> Void
     let unbind: @MainActor () -> Void
-    let makeView: @MainActor () -> Content
-    var view: Content?
+    let makeView: @MainActor () -> (original: Any, content: Content)
+    var resolver: PageServiceResolver?
+    var view: (original: Any, content: Content)?
 }
 
 @MainActor
@@ -141,10 +147,10 @@ public protocol PageDefinition {
     associatedtype Content
 
     static var components: [PageComponentRegistration<State, Content>] { get }
-    static var services: [PageServiceRegistration] { get }
-    static func layout(for state: State) -> [PagePlacement<Region>]
+    func autoRegister(in services: PageServices)
+    static func layout(for state: State) throws -> [PagePlacement<Region>]
 }
 
 public extension PageDefinition {
-    static var services: [PageServiceRegistration] { [] }
+    func autoRegister(in services: PageServices) {}
 }

@@ -1,20 +1,21 @@
 import Combine
+import PageComponentKit
 import UIKit
 
 @MainActor
 final class LiveRoomExperience {
     private let store = RoomStore()
-    private let chatSimulation = RoomChatSimulation()
+    private let runtime: PageRuntime<LiveRoomDefinition>
     private lazy var playback = RoomPlaybackResource()
     private var index = 0
     private var fullRoom: RoomViewController?
-    private var observedGiftService: RoomGiftService?
+    private var observedGiftService: (any RoomGifting)?
     private var giftSubscription: AnyCancellable?
     private var isTransitioning = false
     private var memoryWarningSubscription: AnyCancellable?
 
     private lazy var preview = {
-        let controller = RoomViewController(mode: .preview, rooms: store.rooms)
+        let controller = RoomViewController(mode: .preview, rooms: store.rooms, runtime: runtime)
         controller.tabBarItem = UITabBarItem(title: "直播", image: UIImage(systemName: "dot.radiowaves.left.and.right"), tag: 1)
         controller.onAction = { [weak self] in self?.handle($0, mode: .preview) }
         controller.onFirstAppearance = { [weak self] in self?.showInitialPreview() }
@@ -30,6 +31,11 @@ final class LiveRoomExperience {
     }()
 
     init() {
+        do {
+            runtime = try PageRuntime(LiveRoomDefinition())
+        } catch {
+            preconditionFailure("Invalid live room definition: \(error)")
+        }
         memoryWarningSubscription = NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
             .sink { [weak self] _ in self?.playback.clearCachedItems() }
     }
@@ -82,7 +88,7 @@ final class LiveRoomExperience {
     private func enterRoom() {
         guard tabBar.selectedViewController === preview, tabBar.presentedViewController == nil else { return }
         let snapshot = preview.holdStageSnapshot()
-        let controller = RoomViewController(mode: .full, rooms: store.rooms)
+        let controller = RoomViewController(mode: .full, rooms: store.rooms, runtime: runtime)
         controller.onAction = { [weak self] in self?.handle($0, mode: .full) }
         controller.modalPresentationStyle = .fullScreen
         controller.modalTransitionStyle = .crossDissolve
@@ -112,12 +118,11 @@ final class LiveRoomExperience {
         }
 
         isTransitioning = true
-        chatSimulation.stop()
+        runtime.service(\.roomMessages)?.stop()
         observeGifts(from: nil)
         preview.setEvent("已同步房间及最新消息 · 接续播放资源")
         fullRoom.dismiss(animated: !UIAccessibility.isReduceMotionEnabled) { [weak self] in
             snapshot?.removeFromSuperview()
-            fullRoom.releaseRoom()
             self?.fullRoom = nil
             self?.isTransitioning = false
         }
@@ -126,27 +131,8 @@ final class LiveRoomExperience {
     @discardableResult
     private func render(_ controller: RoomViewController, offset: Int? = nil) -> Bool {
         let activity = store.activity(for: room)
-        let layout: RoomLayoutInfo
-        switch controller.mode {
-        case .preview:
-            layout = PreviewLayout().layout(for: activity)
-        case .full:
-            let native = FullRoomLayout(kind: room.kind).layout(for: activity)
-            do {
-                if activity.usesDynamicLayout {
-                    let payload = try DynamicLayout.export(native)
-                    let reply = try DynamicLayout.simulateUpdate(to: payload, activity: activity)
-                    layout = try DynamicLayout.receive(reply)
-                } else {
-                    layout = native
-                }
-            } catch {
-                controller.setEvent("动态布局读取失败 · \(error)")
-                return false
-            }
-        }
-        let state = RoomState(room: room, mode: controller.mode, activity: activity, layout: layout, playback: playback)
-        let rendered = controller.render(state, index: index, total: store.rooms.count, pageOffset: offset)
+        let state = RoomState(index: index, count: store.rooms.count, room: room, mode: controller.mode, activity: activity, playback: playback)
+        let rendered = controller.render(state, pageOffset: offset)
         if rendered && controller.mode == .full { observeGifts(from: controller) }
         return rendered
     }
@@ -222,10 +208,13 @@ final class LiveRoomExperience {
     }
 
     private func updateChatSimulation() {
-        chatSimulation.stop()
-        guard fullRoom != nil, store.activity(for: room).simulatesChat else { return }
+        guard let simulation = runtime.service(\.roomMessages) else { return }
+        guard fullRoom != nil, store.activity(for: room).simulatesChat else {
+            simulation.stop()
+            return
+        }
         let session = room.id
-        chatSimulation.start(in: room) { [weak self] messages in
+        simulation.start(in: room) { [weak self] messages in
             guard let self, !isTransitioning, room.id == session, let fullRoom,
                   UIApplication.shared.applicationState == .active else { return }
             store.update(room) { $0.append(contentsOf: messages) }
