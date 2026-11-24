@@ -15,7 +15,7 @@
 | 提供播放、计时、事件流等会话能力 | `PageService` |
 | 对比新旧布局，装配组件和 Service | `PageRuntime` |
 
-`@PageComponent` 生成协议遵循、组件 ID 和 Service 依赖声明。`@PageManifest` 生成页面协议遵循和组件注册，编译器检查各组件的状态类型和内容类型是否匹配。布局可以由本地代码生成，也可以由业务层把 JSON 转成 `PagePlacement`。
+`@PageComponent` 生成协议遵循、组件 ID 和 Service 依赖声明。页面注册组件有两种方式：组件较少时可以直接用 `@PageManifest(...)` 生成注册表；组件较多或需要按业务模块分组时，直接遵循 `PageDefinition` 实现 `registerComponents(in:)`（集中注册或按模块扩展皆可），编译器同样检查状态类型和视图类型是否匹配。布局可以由本地代码生成，也可以由业务层把 JSON 转成 `PagePlacement`。
 
 组件可以直接标注 `@PageComponent`。宏会去掉类名末尾的 `Component`，将驼峰名称转成小写连字符 ID，例如 `PreviewEntranceComponent.id.rawValue` 为 `"preview-entrance"`。静态布局直接写 `.init(PreviewEntranceComponent.self, in: .centerEntrance)`，运行时负责组件的匹配和复用。如果动态布局已经约定了其他 ID，或需要在类改名后继续兼容旧 JSON，可以显式指定，例如 `@PageComponent("toolbar.video")`。
 

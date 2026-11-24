@@ -1,6 +1,14 @@
 #if canImport(UIKit)
 import UIKit
 
+public extension PageComponentRegistry where Content == UIView {
+    @_disfavoredOverload
+    func register<Component: PageComponent>(_ type: Component.Type)
+    where Component.State == State, Component.Content: UIView {
+        registrations.append(.init(type, content: { $0 }))
+    }
+}
+
 /// A UIView that ignores touches on its own empty background while forwarding touches to subviews.
 @MainActor
 open class PagePassThroughView: UIView {

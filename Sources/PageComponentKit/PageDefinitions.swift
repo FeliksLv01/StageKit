@@ -172,16 +172,38 @@ struct ActivePageComponent<State, Content> {
 }
 
 @MainActor
+public final class PageComponentRegistry<State, Content> {
+    var registrations: [PageComponentRegistration<State, Content>] = []
+
+    public init() {}
+
+    public func register<Component: PageComponent>(_ type: Component.Type)
+    where Component.State == State, Component.Content == Content {
+        registrations.append(.init(type))
+    }
+
+    public func register<Component: PageComponent>(
+        _ type: Component.Type,
+        content: @escaping @MainActor (Component.Content) -> Content
+    ) where Component.State == State {
+        registrations.append(.init(type, content: content))
+    }
+}
+
+@MainActor
 public protocol PageDefinition {
     associatedtype State
     associatedtype Region: Hashable
     associatedtype Content
 
     static var components: [PageComponentRegistration<State, Content>] { get }
+    func registerComponents(in registry: PageComponentRegistry<State, Content>)
     func autoRegister(in services: PageServices)
     static func layout(for state: State) throws -> [PagePlacement<Region>]
 }
 
 public extension PageDefinition {
+    static var components: [PageComponentRegistration<State, Content>] { [] }
+    func registerComponents(in registry: PageComponentRegistry<State, Content>) {}
     func autoRegister(in services: PageServices) {}
 }

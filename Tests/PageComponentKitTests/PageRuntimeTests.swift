@@ -190,4 +190,50 @@ struct PageRuntimeTests {
         #expect(History.events.isEmpty)
         try runtime.close()
     }
+
+    @Test
+    func registryRegistrationSupportsNonMacroPagesAndDetectsDuplicates() throws {
+        struct RegistryPage: PageDefinition {
+            typealias State = ScreenState
+            typealias Region = PageRuntimeTestsRegion
+            typealias Content = TestView
+
+            let duplicate: Bool
+
+            func registerComponents(in registry: PageComponentRegistry<ScreenState, TestView>) {
+                registry.register(MainComponent.self)
+                registry.register(GuestComponent.self)
+                if duplicate {
+                    registry.register(MainComponent.self)
+                }
+            }
+
+            func autoRegister(in services: PageServices) {
+                services.service(Conversation.self).register { Conversation() }.scope(.cached)
+                services.service((any Playing).self).register { Playback() }.scope(.shared)
+            }
+
+            @PageLayoutBuilder<PageRuntimeTestsRegion>
+            static func layout(for state: ScreenState) -> [PagePlacement<PageRuntimeTestsRegion>] {
+                MainComponent.place(in: .main)
+                if state == .expanded {
+                    GuestComponent.place(in: .overlay)
+                }
+            }
+        }
+
+        let runtime = try PageRuntime(RegistryPage(duplicate: false))
+        try runtime.apply(.expanded, session: "A")
+        #expect(runtime.view(for: MainComponent.self) != nil)
+        #expect(runtime.view(for: GuestComponent.self) != nil)
+        try runtime.close()
+
+        #expect(throws: PageConfigurationError.duplicateComponent(MainComponent.id)) {
+            _ = try PageRuntime(RegistryPage(duplicate: true))
+        }
+    }
+}
+
+private enum PageRuntimeTestsRegion: Hashable {
+    case main, overlay
 }

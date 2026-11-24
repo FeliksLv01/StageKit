@@ -27,7 +27,9 @@ public final class PageRuntime<Definition: PageDefinition> {
 
     public init(_ definition: Definition) throws {
         var registry: [PageComponentID: PageComponentRegistration<Definition.State, Definition.Content>] = [:]
-        for component in Definition.components {
+        let componentRegistry = PageComponentRegistry<Definition.State, Definition.Content>()
+        definition.registerComponents(in: componentRegistry)
+        for component in Definition.components + componentRegistry.registrations {
             if registry.updateValue(component, forKey: component.id) != nil {
                 throw PageConfigurationError.duplicateComponent(component.id)
             }
