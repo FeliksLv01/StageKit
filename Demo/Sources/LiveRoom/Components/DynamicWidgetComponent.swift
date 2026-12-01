@@ -3,6 +3,8 @@ import UIKit
 
 @PageComponent
 final class DynamicWidgetComponent {
+    typealias State = RoomState
+
     private lazy var label = {
         let label = RoomStyle.label(size: 12, weight: .bold)
         label.textColor = RoomStyle.background
@@ -14,17 +16,6 @@ final class DynamicWidgetComponent {
         label.text = "动态浮层  \(DemoID.make())"
         return label
     }()
-
-    private lazy var widthConstraint = label.widthAnchor.constraint(equalToConstant: 122)
-    private lazy var heightConstraint = label.heightAnchor.constraint(equalToConstant: 34)
-
-    func update(_ state: RoomState) {
-        let bottom = state.activity.widgetAtBottom
-        widthConstraint.constant = bottom ? 152 : 122
-        heightConstraint.constant = bottom ? 46 : 34
-        widthConstraint.isActive = true
-        heightConstraint.isActive = true
-    }
 
     func makeView() -> UILabel { label }
 }

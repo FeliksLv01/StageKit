@@ -1,6 +1,8 @@
+import Foundation
 import Observation
 
-public enum PageConfigurationError: Error, Equatable {
+/// Configuration and runtime validation errors thrown by `PageRuntime`.
+public enum PageConfigurationError: Error, Equatable, CustomStringConvertible, LocalizedError {
     case duplicateComponent(PageComponentID)
     case duplicateService(String)
     case duplicatePlacement(PageComponentID)
@@ -8,13 +10,41 @@ public enum PageConfigurationError: Error, Equatable {
     case missingService(component: PageComponentID, service: String)
     case ambiguousService(component: PageComponentID, service: String)
     case reentrantUpdate
+
+    public var description: String {
+        switch self {
+        case let .duplicateComponent(id):
+            "Duplicate component registration for ID '\(id.rawValue)'."
+        case let .duplicateService(name):
+            "Duplicate service registration for '\(name)'."
+        case let .duplicatePlacement(id):
+            "Component '\(id.rawValue)' appears more than once in the same layout."
+        case let .unknownComponent(id):
+            "Layout references unregistered component ID '\(id.rawValue)'."
+        case let .missingService(component, service):
+            "Component '\(component.rawValue)' requires unregistered service '\(service)'."
+        case let .ambiguousService(component, service):
+            "Component '\(component.rawValue)' has ambiguous type-based dependency on '\(service)'. Use a PageServices key path."
+        case .reentrantUpdate:
+            "Reentrant call to PageRuntime.apply(_:session:) or close() is not allowed."
+        }
+    }
+
+    public var errorDescription: String? { description }
 }
 
+/// Coordinates component instantiation, reuse, layout diffing, and scoped service lifecycles.
 @MainActor
 @Observable
 public final class PageRuntime<Definition: PageDefinition> {
+    /// The active session ID, or `nil` before the first `apply` or after `close()`.
     public private(set) var session: PageSessionID?
-    public private(set) var placements: [PagePlacement<Definition.Region>] = []
+
+    /// The current declarative layout tree.
+    public private(set) var layout: PageLayoutNode = .empty
+
+    /// Active component IDs in depth-first declaration order (which also defines z-order).
+    public private(set) var componentIDs: [PageComponentID] = []
 
     private let registry: [PageComponentID: PageComponentRegistration<Definition.State, Definition.Content>]
     private let catalog: ServiceCatalog
@@ -25,11 +55,12 @@ public final class PageRuntime<Definition: PageDefinition> {
     @ObservationIgnored private var hostWillRemove: (([PageComponentID]) -> Void)?
     @ObservationIgnored private var hostDidUpdate: (() -> Void)?
 
+    /// Initializes the runtime by validating component and service registrations from `definition`.
     public init(_ definition: Definition) throws {
         var registry: [PageComponentID: PageComponentRegistration<Definition.State, Definition.Content>] = [:]
         let componentRegistry = PageComponentRegistry<Definition.State, Definition.Content>()
         definition.registerComponents(in: componentRegistry)
-        for component in Definition.components + componentRegistry.registrations {
+        for component in componentRegistry.registrations {
             if registry.updateValue(component, forKey: component.id) != nil {
                 throw PageConfigurationError.duplicateComponent(component.id)
             }
@@ -45,22 +76,24 @@ public final class PageRuntime<Definition: PageDefinition> {
         tearDown()
     }
 
+    /// Evaluates `Definition.layout(for: state)`, reconciles active components and scoped services,
+    /// and notifies any attached host canvas.
     public func apply(_ state: Definition.State, session nextSession: PageSessionID) throws {
         guard !isUpdating else { throw PageConfigurationError.reentrantUpdate }
         isUpdating = true
         defer { isUpdating = false }
 
-        let nextPlacements = try Definition.layout(for: state)
-        let (componentKeys, requiredServices) = try resolve(nextPlacements)
+        let nextLayout = try Definition.layout(for: state)
+        let nextIDs = nextLayout.componentIDs()
+        let (componentKeys, requiredServices) = try resolve(nextIDs)
         let switchingSession = session != nextSession
 
-        let removingIDs = placements.reversed().map(\.component).filter { componentKeys[$0] == nil }
+        let removingIDs = componentIDs.reversed().filter { componentKeys[$0] == nil }
         if !removingIDs.isEmpty {
             hostWillRemove?(removingIDs)
         }
 
-        for placement in placements.reversed() {
-            let id = placement.component
+        for id in componentIDs.reversed() {
             let stays = componentKeys[id] != nil
             if switchingSession || !stays {
                 unbind(id)
@@ -76,8 +109,7 @@ public final class PageRuntime<Definition: PageDefinition> {
             services[key] = ServiceSlot(definition, session: nextSession)
         }
 
-        for placement in nextPlacements {
-            let id = placement.component
+        for id in nextIDs {
             guard let registration = registry[id] else { continue }
             if !switchingSession, let component = components[id] {
                 component.update(state)
@@ -99,10 +131,12 @@ public final class PageRuntime<Definition: PageDefinition> {
         }
 
         session = nextSession
-        placements = nextPlacements
+        layout = nextLayout
+        componentIDs = nextIDs
         hostDidUpdate?()
     }
 
+    /// Unbinds all active components, stops all running services, and clears the current layout.
     public func close() throws {
         guard !isUpdating else { throw PageConfigurationError.reentrantUpdate }
         isUpdating = true
@@ -112,28 +146,27 @@ public final class PageRuntime<Definition: PageDefinition> {
     }
 
     private func tearDown() {
-        let removingIDs = placements.reversed().map(\.component)
+        let removingIDs = Array(componentIDs.reversed())
         if !removingIDs.isEmpty {
             hostWillRemove?(removingIDs)
         }
-        for placement in placements.reversed() { unbind(placement.component) }
+        for id in componentIDs.reversed() { unbind(id) }
         components.removeAll()
         stopServices(except: [])
-        placements = []
+        layout = .empty
+        componentIDs = []
         session = nil
         hostDidUpdate?()
     }
 
+    /// Returns the strongly typed view for an active component, lazily creating it if needed.
     public func view<Component: PageComponent>(for component: Component.Type) -> Component.Content?
     where Component.State == Definition.State {
         guard let active = components[component.id], active.componentType == ObjectIdentifier(component) else { return nil }
         return ensureView(for: component.id)?.original as? Component.Content
     }
 
-    public func view(for placement: PagePlacement<Definition.Region>) -> Definition.Content? {
-        view(for: placement.component)
-    }
-
+    /// Returns the type-erased view for an active component ID, lazily creating it if needed.
     public func view(for id: PageComponentID) -> Definition.Content? {
         ensureView(for: id)?.content
     }
@@ -174,23 +207,24 @@ public final class PageRuntime<Definition: PageDefinition> {
     func notifyDidDisappear(_ id: PageComponentID, animated: Bool) { components[id]?.didDisappear(animated) }
     func notifyDidLayout(_ id: PageComponentID) { components[id]?.didLayout() }
 
+    /// Resolves a shared or cached service for the current session by type.
     public func service<Service>(_ type: Service.Type) -> Service? {
         guard let key = catalog.key(for: PageServiceDependency(type)) else { return nil }
         return services[key]?.resolve() as? Service
     }
 
+    /// Resolves a shared or cached service for the current session by key path.
     public func service<Service>(_ path: KeyPath<PageServices, PageServiceEntry<Service>>) -> Service? {
         services[catalog.registry[keyPath: path].key]?.resolve() as? Service
     }
 
     private func resolve(
-        _ placements: [PagePlacement<Definition.Region>]
+        _ ids: [PageComponentID]
     ) throws -> ([PageComponentID: Set<ServiceKey>], Set<ServiceKey>) {
         var componentKeys: [PageComponentID: Set<ServiceKey>] = [:]
         var requiredServices = Set(catalog.definitions.compactMap { $0.value.scope == .cached ? $0.key : nil })
 
-        for placement in placements {
-            let id = placement.component
+        for id in ids {
             guard componentKeys[id] == nil else {
                 throw PageConfigurationError.duplicatePlacement(id)
             }

@@ -7,10 +7,6 @@ private enum ScreenState {
 
 private final class TestView {}
 
-private enum Region {
-    case main, overlay
-}
-
 @MainActor
 private enum History {
     static var events: [String] = []
@@ -74,34 +70,45 @@ private final class UnconfiguredComponent {
 }
 
 @MainActor
-@PageManifest(MainComponent.self, GuestComponent.self, UnconfiguredComponent.self)
-private struct TestPage {
+private struct TestPage: PageDefinition {
     typealias Content = TestView
     typealias State = ScreenState
+
+    func registerComponents(in registry: Registry) {
+        registry.register(MainComponent.self)
+        registry.register(GuestComponent.self)
+        registry.register(UnconfiguredComponent.self)
+    }
 
     func autoRegister(in services: PageServices) {
         services.service(Conversation.self).register { Conversation() }.scope(.cached)
         services.service((any Playing).self).register { Playback() }.scope(.shared)
     }
 
-    @PageLayoutBuilder<Region>
-    static func layout(for state: ScreenState) -> [PagePlacement<Region>] {
+    @PageLayoutBuilder
+    static func layout(for state: ScreenState) -> PageLayoutNode {
         switch state {
         case .empty:
-            []
+            PageLayoutNode.empty
         case .collapsed, .expanded:
-            MainComponent.place(in: .main)
-            if state == .expanded {
-                GuestComponent.place(in: .overlay)
+            PageVStack {
+                MainComponent.node()
+                if state == .expanded {
+                    GuestComponent.node()
+                }
             }
         case .moved:
-            MainComponent.place(in: .overlay)
+            PageZStack {
+                MainComponent.node()
+            }
         case .duplicate:
-            for region in [Region.main, .overlay] {
-                MainComponent.place(in: region)
+            PageVStack {
+                for _ in 0..<2 {
+                    MainComponent.node()
+                }
             }
         case .missingDependency:
-            UnconfiguredComponent.place(in: .main)
+            UnconfiguredComponent.node()
         }
     }
 }
@@ -123,7 +130,7 @@ struct PageRuntimeTests {
         try runtime.apply(.expanded, session: "A")
         try runtime.apply(.moved, session: "A")
         #expect(runtime.service((any Playing).self) === playback)
-        #expect(runtime.placements == [.init(MainComponent.self, in: .overlay)])
+        #expect(runtime.componentIDs == [MainComponent.id])
         #expect(History.events == ["main.update", "guest.bind", "guest.unbind", "main.update"])
 
         History.events = []
@@ -161,14 +168,14 @@ struct PageRuntimeTests {
     }
 
     @Test
-    func staticPlacementAndDynamicIDResolveTheSameMountedView() throws {
+    func typedNodeAndDynamicIDResolveTheSameMountedView() throws {
         let runtime = try PageRuntime(TestPage())
         try runtime.apply(.collapsed, session: "A")
-        let native = PagePlacement(MainComponent.self, in: Region.main)
-        let decoded = PagePlacement(PageComponentID("main"), in: Region.main)
+        let native = MainComponent.node()
+        let decoded = PageLayoutNode.component("main")
         let view = try #require(runtime.view(for: MainComponent.self))
         #expect(native == decoded)
-        #expect(runtime.view(for: decoded) === view)
+        #expect(runtime.view(for: PageComponentID("main")) === view)
         #expect(runtime.view(for: GuestComponent.self) == nil)
     }
 
@@ -186,7 +193,7 @@ struct PageRuntimeTests {
             try runtime.apply(.missingDependency, session: "B")
         }
         #expect(runtime.session == "A")
-        #expect(runtime.placements == [.init(MainComponent.self, in: .main)])
+        #expect(runtime.componentIDs == [MainComponent.id])
         #expect(History.events.isEmpty)
         try runtime.close()
     }
@@ -195,7 +202,6 @@ struct PageRuntimeTests {
     func registryRegistrationSupportsNonMacroPagesAndDetectsDuplicates() throws {
         struct RegistryPage: PageDefinition {
             typealias State = ScreenState
-            typealias Region = PageRuntimeTestsRegion
             typealias Content = TestView
 
             let duplicate: Bool
@@ -213,11 +219,13 @@ struct PageRuntimeTests {
                 services.service((any Playing).self).register { Playback() }.scope(.shared)
             }
 
-            @PageLayoutBuilder<PageRuntimeTestsRegion>
-            static func layout(for state: ScreenState) -> [PagePlacement<PageRuntimeTestsRegion>] {
-                MainComponent.place(in: .main)
-                if state == .expanded {
-                    GuestComponent.place(in: .overlay)
+            @PageLayoutBuilder
+            static func layout(for state: ScreenState) -> PageLayoutNode {
+                PageVStack {
+                    MainComponent.node()
+                    if state == .expanded {
+                        GuestComponent.node()
+                    }
                 }
             }
         }
@@ -232,8 +240,4 @@ struct PageRuntimeTests {
             _ = try PageRuntime(RegistryPage(duplicate: true))
         }
     }
-}
-
-private enum PageRuntimeTestsRegion: Hashable {
-    case main, overlay
 }

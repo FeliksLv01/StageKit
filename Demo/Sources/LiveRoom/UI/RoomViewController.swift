@@ -101,8 +101,8 @@ final class RoomViewController: UIViewController {
         paging.setContentInsets(view.safeAreaInsets)
     }
 
-    private var toolbarPlacement: PagePlacement<RoomRegion>? {
-        runtime.placements.first { $0.region == .toolbar }
+    private var toolbarComponentID: PageComponentID? {
+        runtime.componentIDs.first { $0.rawValue.hasSuffix("-toolbar") }
     }
 
     private var canAdvance: Bool {
@@ -178,7 +178,7 @@ final class RoomViewController: UIViewController {
         舞台组件  \(stage.accessibilityValue ?? "—")
         背景视图  \(playback.backdropID)
         播放资源  \(playback.id)
-        底栏组件  \(toolbarPlacement?.component.rawValue ?? "—")
+        底栏组件  \(toolbarComponentID?.rawValue ?? "—")
         \(playback.status)
 
         \(latestEvent)

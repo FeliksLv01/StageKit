@@ -6,7 +6,7 @@ import SwiftSyntaxMacros
 
 @main
 struct PageComponentKitPlugin: CompilerPlugin {
-    let providingMacros: [Macro.Type] = [PageComponentMacro.self, PageManifestMacro.self]
+    let providingMacros: [Macro.Type] = [PageComponentMacro.self]
 }
 
 struct PageComponentMacro: MemberMacro, ExtensionMacro {
@@ -91,40 +91,6 @@ private func defaultComponentID(for name: String) -> String {
         .replacingOccurrences(of: "([A-Z]+)([A-Z][a-z])", with: "$1-$2", options: .regularExpression)
         .replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1-$2", options: .regularExpression)
         .lowercased()
-}
-
-struct PageManifestMacro: MemberMacro, ExtensionMacro {
-    static func expansion(
-        of attribute: AttributeSyntax,
-        attachedTo declaration: some DeclGroupSyntax,
-        providingExtensionsOf type: some TypeSyntaxProtocol,
-        conformingTo protocols: [TypeSyntax],
-        in context: some MacroExpansionContext
-    ) throws -> [ExtensionDeclSyntax] {
-        guard !protocols.isEmpty else { return [] }
-        return [try ExtensionDeclSyntax("extension \(type.trimmed): PageDefinition {}")]
-    }
-
-    static func expansion(
-        of attribute: AttributeSyntax,
-        providingMembersOf declaration: some DeclGroupSyntax,
-        conformingTo protocols: [TypeSyntax],
-        in context: some MacroExpansionContext
-    ) throws -> [DeclSyntax] {
-        guard case let .argumentList(arguments) = attribute.arguments else {
-            throw MacroExpansionErrorMessage("@PageManifest requires parentheses around its component types.")
-        }
-
-        let registrations = arguments.map { ".init(\($0.expression.trimmedDescription), content: { $0 })" }
-            .joined(separator: ", ")
-        return [
-            """
-            \(raw: memberAccess(for: declaration))static var components: [PageComponentRegistration<State, Content>] {
-                [\(raw: registrations)]
-            }
-            """,
-        ]
-    }
 }
 
 private func memberAccess(for declaration: some DeclGroupSyntax) -> String {

@@ -58,16 +58,20 @@ private final class Secondary {
 }
 
 @MainActor
-@PageManifest(IMCounterComponent.self, Second.self, Secondary.self)
-private struct ScopePage {
+private struct ScopePage: PageDefinition {
     typealias State = Selection
     typealias Content = ProbeView
-    typealias Region = Int
 
     var scope: PageServiceScope
     var duplicate = false
     var includeSecondary = false
     var make: () -> Counter = Counter.init
+
+    func registerComponents(in registry: Registry) {
+        registry.register(IMCounterComponent.self)
+        registry.register(Second.self)
+        registry.register(Secondary.self)
+    }
 
     func autoRegister(in services: PageServices) {
         let counter = services.primaryCounter
@@ -78,14 +82,14 @@ private struct ScopePage {
         if duplicate { counter.register { make() } }
     }
 
-    static func layout(for state: Selection) -> [PagePlacement<Int>] {
+    static func layout(for state: Selection) -> PageLayoutNode {
         switch state {
-        case .first: [.init(IMCounterComponent.id, in: 0)]
-        case .second: [.init(Second.id, in: 1)]
-        case .both: [.init(IMCounterComponent.id, in: 0), .init(Second.id, in: 1)]
-        case .empty: []
-        case .namedPair: [.init(IMCounterComponent.id, in: 0), .init(Secondary.id, in: 1)]
-        case .secondary: [.init(Secondary.id, in: 1)]
+        case .first: IMCounterComponent.node()
+        case .second: Second.node()
+        case .both: PageVStack { IMCounterComponent.node(); Second.node() }
+        case .empty: .empty
+        case .namedPair: PageVStack { IMCounterComponent.node(); Secondary.node() }
+        case .secondary: Secondary.node()
         }
     }
 }
