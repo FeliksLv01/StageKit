@@ -3,17 +3,17 @@ import CompilerPluginSupport
 import PackageDescription
 
 let package = Package(
-    name: "PageComponentKit",
+    name: "StageKit",
     platforms: [.iOS(.v17), .macOS(.v14)],
     products: [
-        .library(name: "PageComponentKit", targets: ["PageComponentKit"]),
+        .library(name: "StageKit", targets: ["StageKit"]),
     ],
     dependencies: [
         .package(url: "https://github.com/swiftlang/swift-syntax.git", .upToNextMajor(from: "604.0.0")),
     ],
     targets: [
         .macro(
-            name: "PageComponentKitMacros",
+            name: "StageKitMacros",
             dependencies: [
                 .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
                 .product(name: "SwiftSyntax", package: "swift-syntax"),
@@ -21,8 +21,8 @@ let package = Package(
                 .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
             ]
         ),
-        .target(name: "PageComponentKit", dependencies: ["PageComponentKitMacros"]),
-        .testTarget(name: "PageComponentKitTests", dependencies: ["PageComponentKit"]),
+        .target(name: "StageKit", dependencies: ["StageKitMacros"]),
+        .testTarget(name: "StageKitTests", dependencies: ["StageKit"]),
     ],
     swiftLanguageModes: [.v6]
 )

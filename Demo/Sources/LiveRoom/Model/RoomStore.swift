@@ -1,5 +1,5 @@
 import Foundation
-import PageComponentKit
+import StageKit
 
 enum RoomKind: String {
     case video = "视频"
@@ -25,7 +25,7 @@ struct RoomMessage: Equatable {
 }
 
 struct Room {
-    let id: PageSessionID
+    let id: SessionID
     let title: String
     let host: String
     let kind: RoomKind
@@ -84,7 +84,7 @@ final class RoomStore {
         Room(id: "103", title: "朋友点歌局", host: "林夕", kind: .party, audience: 873, heat: "5.2 万", rank: 7),
     ]
 
-    private var activities: [PageSessionID: RoomActivity] = [:]
+    private var activities: [SessionID: RoomActivity] = [:]
 
     func activity(for room: Room) -> RoomActivity {
         activities[room.id, default: initialActivity(for: room)]

@@ -1,7 +1,7 @@
-import PageComponentKit
+import StageKit
 import UIKit
 
-@PageComponent
+@Component
 final class DynamicWidgetComponent {
     typealias State = RoomState
 

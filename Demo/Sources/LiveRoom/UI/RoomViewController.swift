@@ -1,4 +1,4 @@
-import PageComponentKit
+import StageKit
 import UIKit
 
 @MainActor
@@ -12,7 +12,7 @@ final class RoomViewController: UIViewController {
     var onAction: ((Action) -> Void)?
     var onFirstAppearance: (() -> Void)?
     private let rooms: [Room]
-    private let runtime: PageRuntime<LiveRoomDefinition>
+    private let runtime: StageRuntime<LiveRoomDefinition>
     private var state: RoomState?
     private var ticker: Task<Void, Never>?
     private var isRoomVisible = false
@@ -51,7 +51,7 @@ final class RoomViewController: UIViewController {
         view.onPage = { [weak self] offset in self?.onAction?(.page(offset)) }
         return view
     }()
-    init(mode: RoomMode, rooms: [Room], runtime: PageRuntime<LiveRoomDefinition>) {
+    init(mode: RoomMode, rooms: [Room], runtime: StageRuntime<LiveRoomDefinition>) {
         self.mode = mode
         self.rooms = rooms
         self.runtime = runtime
@@ -101,7 +101,7 @@ final class RoomViewController: UIViewController {
         paging.setContentInsets(view.safeAreaInsets)
     }
 
-    private var toolbarComponentID: PageComponentID? {
+    private var toolbarComponentID: ComponentID? {
         runtime.componentIDs.first { $0.rawValue.hasSuffix("-toolbar") }
     }
 
@@ -119,7 +119,7 @@ final class RoomViewController: UIViewController {
     func render(_ state: RoomState, pageOffset: Int? = nil) -> Bool {
         loadViewIfNeeded()
         canvas.attach(to: runtime)
-        let oldStage = runtime.view(for: StageComponent.self)
+        let oldStage = runtime.view(for: RoomComponent.self)
         do {
             try runtime.apply(state, session: state.room.id)
         } catch {
@@ -132,7 +132,7 @@ final class RoomViewController: UIViewController {
         self.state = state
         if roomChanged { paging.showRoom(at: state.index) }
         if pageOffset != nil {
-            let reused = oldStage === runtime.view(for: StageComponent.self)
+            let reused = oldStage === runtime.view(for: RoomComponent.self)
             setEvent(reused ? "切房复用舞台组件 · 已绑定新房间" : "切房创建舞台组件")
         }
         return true
@@ -148,7 +148,7 @@ final class RoomViewController: UIViewController {
     }
 
     func holdStageSnapshot() -> UIView? {
-        canvas.snapshot(of: runtime.view(for: StageComponent.self))
+        canvas.snapshot(of: runtime.view(for: RoomComponent.self))
     }
 
     private func startTicker() {
@@ -173,7 +173,7 @@ final class RoomViewController: UIViewController {
     }
 
     private var diagnostics: String {
-        guard let playback = state?.playback, let stage = runtime.view(for: StageComponent.self) else { return latestEvent }
+        guard let playback = state?.playback, let stage = runtime.view(for: RoomComponent.self) else { return latestEvent }
         return """
         舞台组件  \(stage.accessibilityValue ?? "—")
         背景视图  \(playback.backdropID)

@@ -1,4 +1,4 @@
-import PageComponentKit
+import StageKit
 
 @MainActor
 protocol PreviewCountdown: AnyObject {
@@ -9,7 +9,7 @@ protocol PreviewCountdown: AnyObject {
     func reset(enabled: Bool)
 }
 
-final class PreviewCountdownService: PreviewCountdown, PageService {
+final class PreviewCountdownService: PreviewCountdown, Service {
     let duration = 5.0
 
     var canAdvance: (() -> Bool)?
@@ -18,7 +18,7 @@ final class PreviewCountdownService: PreviewCountdown, PageService {
 
     private var task: Task<Void, Never>?
 
-    func start(in session: PageSessionID) { stop() }
+    func start(in session: SessionID) { stop() }
 
     func stop() {
         task?.cancel()
@@ -62,8 +62,8 @@ final class PreviewCountdownService: PreviewCountdown, PageService {
     }
 }
 
-extension PageServices {
-    var previewCountdown: PageServiceEntry<any PreviewCountdown> { service() }
+extension Services {
+    var previewCountdown: ServiceEntry<any PreviewCountdown> { service() }
 
     func registerPreviewCountdownService() {
         previewCountdown.register { PreviewCountdownService() }.scope(.unique)

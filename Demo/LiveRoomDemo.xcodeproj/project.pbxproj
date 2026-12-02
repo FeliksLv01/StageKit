@@ -8,7 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		11ED400C25A80B491E366445 /* DynamicLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E4240DD41C76177115F2F8F /* DynamicLayout.swift */; };
-		147B4865FA5AE10A90A6B602 /* PageComponentKit in Frameworks */ = {isa = PBXBuildFile; productRef = 277FBD3B3891CE1EFDB394D5 /* PageComponentKit */; };
+		147B4865FA5AE10A90A6B602 /* StageKit in Frameworks */ = {isa = PBXBuildFile; productRef = 277FBD3B3891CE1EFDB394D5 /* StageKit */; };
 		16E90E45661BEA24CC8E66D4 /* RoomOverlayComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35AD65392C66E3C2D221BFE9 /* RoomOverlayComponents.swift */; };
 		17BC805A75DB75F991795AB9 /* RoomPager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6087C951D37DB9A1876B7CF7 /* RoomPager.swift */; };
 		1F8BDB64830424565682BE2F /* RoomHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 675F2846B4418EF8B07E8CFA /* RoomHeaderView.swift */; };
@@ -78,7 +78,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				147B4865FA5AE10A90A6B602 /* PageComponentKit in Frameworks */,
+				147B4865FA5AE10A90A6B602 /* StageKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -227,7 +227,7 @@
 			);
 			name = LiveRoomDemo;
 			packageProductDependencies = (
-				277FBD3B3891CE1EFDB394D5 /* PageComponentKit */,
+				277FBD3B3891CE1EFDB394D5 /* StageKit */,
 			);
 			productName = LiveRoomDemo;
 			productReference = 1BC411A91730C781E2980275 /* LiveRoomDemo.app */;
@@ -510,9 +510,9 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		277FBD3B3891CE1EFDB394D5 /* PageComponentKit */ = {
+		277FBD3B3891CE1EFDB394D5 /* StageKit */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = PageComponentKit;
+			productName = StageKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

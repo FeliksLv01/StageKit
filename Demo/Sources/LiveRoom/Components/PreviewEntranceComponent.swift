@@ -1,12 +1,17 @@
-import PageComponentKit
+import StageKit
 import UIKit
 
-@PageComponent
+@Component
 final class PreviewEntranceComponent {
-    @PageInjected(\.previewCountdown) private var countdown
+    @Injected(\.previewCountdown) private var countdown
     private lazy var view = PreviewEntranceView()
 
-    func bind(_ context: PageContext<RoomState>) {
+    static func layoutContribution(for state: RoomState) -> LayoutContribution? {
+        guard state.mode == .preview else { return nil }
+        return LayoutContribution(in: .centerOverlay, node: node().offset(y: 52))
+    }
+
+    func bind(_ context: Context<RoomState>) {
         view.onReset = { [weak countdown] enabled in countdown?.reset(enabled: enabled) }
         countdown.canAdvance = { [weak view] in view?.canAdvance?() == true }
         let duration = countdown.duration

@@ -3,7 +3,7 @@ options:
   deploymentTarget:
     iOS: "17.0"
 packages:
-  PageComponentKit:
+  StageKit:
     path: ..
 targets:
   LiveRoomDemo:
@@ -14,7 +14,7 @@ targets:
       - path: Resources/GiftFlower.mp4
         buildPhase: resources
     dependencies:
-      - package: PageComponentKit
+      - package: StageKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.swiftpagearchitecture.liveroom

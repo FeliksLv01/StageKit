@@ -1,4 +1,4 @@
-# PageComponentKit
+# StageKit
 
 [![Swift](https://img.shields.io/badge/Swift-6.4-orange.svg?style=flat-square)](https://swift.org)
 [![Platforms](https://img.shields.io/badge/Platforms-iOS%2017%2B%20%7C%20macOS%2014%2B-blue.svg?style=flat-square)](https://developer.apple.com)
@@ -6,17 +6,17 @@
 
 **English** | [中文](README_CN.md)
 
-A macro-powered, high-performance page componentization framework for Swift and UIKit — featuring an **O(N) flat pure-frame declarative layout engine**, **ID-based component & view reuse across sessions**, and **protocol-driven scoped dependency injection**.
+A macro-powered, high-performance **infinite-feed & multi-layer stage component container** for Swift and UIKit — built for live rooms, short-video feeds, voice rooms, and interactive media stages.
 
 ---
 
-## Why PageComponentKit?
+## Why StageKit?
 
-Complex mobile screens (like live-streaming rooms, feeds, or detail pages) constantly swap components across business states, modes, and sessions:
-- **Zero `UIStackView` / Auto Layout bottleneck**: `PageVStack`, `PageHStack`, `PageZStack`, and `PageSpacer` are pure value-type layout nodes. `PageLayoutEngine` solves frames in a single O(N) two-pass (`measure` -> `place`) traversal and mounts all component views directly onto a **flat `PageCanvasView`** with zero intermediate wrapper views.
-- **Declarative DSL + JSON in one model**: `PageLayoutNode` is `Codable` (including `.infinity` via `PageLength`). Local `@PageLayoutBuilder` code (`if` / `else` / `switch` / `for`), server-driven JSON layouts, and AI-generated layouts share the exact same data model.
-- **Identity-based reuse**: Components are matched by `PageComponentID`, not structural tree position. Moving a component across branches or sessions preserves its instance and `UIView`.
-- **Macro-validated scoped DI**: Declare dependencies with `@PageInjected` and let `@PageComponent` collect them at compile time so `PageRuntime` validates service completeness before applying any layout.
+- **O(N) Flat Pure-Frame Layout Engine (`LayoutEngine`)**: `VStack`, `HStack`, `ZStack`, and `Spacer` are pure value-type nodes. Zero `UIStackView`, zero global Auto Layout constraint solver — all component views live flat on `StageCanvas`.
+- **Self-Declaring Components + Skeleton Anchors (`Anchor`)**: Your VC/definition only declares a semantic anchor skeleton (`stage`, `topBar`, `bottomBar`, `trailingOverlay`). Business components self-declare their anchor, order, visibility, and sizing via `layoutContribution(for:)`, while explicit layouts or server-driven JSON (`Codable` `LayoutNode`) override them seamlessly.
+- **Type-Safe `DataBoard` & Protocol Messaging**: Reactive KV bus with optional value caching + zero-runtime-hack `context.component(conformingTo:)` / `components(conformingTo:)` for decoupled component communication.
+- **Macro-Validated Scoped DI**: `@Injected` (non-optional for required, optional type for weak dependencies), service-to-service factory DI (`register { resolver in ... }`), and 4 scopes (`.unique`, `.shared`, `.cached`, `.runtime`).
+- **Infinite-Feed Lifecycle & Resource Handoff**: Built-in `Visibility` (`.offScreen` / `.onScreen` / `.willCenter` / `.centered`) and TTL-guarded `HandoffPool` for seamless preview-to-fullscreen player transfers.
 
 ---
 
@@ -24,23 +24,24 @@ Complex mobile screens (like live-streaming rooms, feeds, or detail pages) const
 
 ```mermaid
 flowchart LR
-    State["Page State + SessionID"] --> Def["PageDefinition.layout(for:)"]
-    Def --> Tree["PageLayoutNode (DSL / JSON)"]
-    Tree --> Runtime["PageRuntime\n(Diff · Reuse · Service Scopes)"]
-    Runtime --> Canvas["PageCanvasView / PageHostingViewController"]
-    Canvas --> Engine["PageLayoutEngine\n(O(N) Measure -> Place)"]
-    Engine --> Views["Flat UIView Subviews\n(Direct CGRect Assignment)"]
+    State["State + SessionID"] --> Skeleton["Stage.layout(for:)\n(Skeleton Anchors or JSON)"]
+    Skeleton --> Resolve["Anchor Expansion\n(Self-Declaring Contributions)"]
+    Resolve --> Runtime["StageRuntime\n(Reuse · Scoped DI · DataBoard · Visibility)"]
+    Runtime --> Canvas["StageCanvas / StageViewController"]
+    Canvas --> Engine["LayoutEngine\n(O(N) Measure -> Place)"]
+    Engine --> Views["Flat UIView Subviews\n(Direct CGRect)"]
 ```
 
 | Responsibility | Type |
 | :--- | :--- |
-| Component lifecycle, state binding & lazy view creation | `PageComponent`, `@PageComponent` |
-| Page component/service registration & layout declaration | `PageDefinition`, `PageComponentRegistry` |
-| Pure, serializable declarative layout tree | `PageLayoutNode`, `@PageLayoutBuilder` |
-| O(N) two-pass pure-frame layout solver | `PageLayoutEngine`, `PageProposedSize` |
-| Flat UIKit canvas & automatic VC lifecycle forwarding | `PageCanvasView`, `PageHostingViewController` |
-| Session-scoped shared capabilities & macro DI | `PageService`, `PageServices`, `@PageInjected` |
-| Layout diffing, component reuse & session management | `PageRuntime` |
+| Component lifecycle, self-declared placement & lazy views | `Component`, `@Component`, `LayoutContribution` |
+| Stage registration, service setup & skeleton/JSON layout | `Stage`, `ComponentRegistry` |
+| Pure, serializable declarative layout tree & anchors | `LayoutNode`, `@LayoutBuilder`, `Anchor` |
+| O(N) two-pass pure-frame layout solver | `LayoutEngine`, `ProposedSize` |
+| Flat UIKit canvas & automatic VC lifecycle forwarding | `StageCanvas`, `StageViewController` |
+| Type-safe reactive KV bus & TTL resource handoff | `DataBoard`, `DataKey`, `HandoffPool` |
+| Scoped services, service-to-service DI & injection | `Service`, `Services`, `@Injected` |
+| Diffing, reuse, visibility & session orchestration | `StageRuntime`, `Visibility` |
 
 ---
 
@@ -56,29 +57,29 @@ flowchart LR
 
 ## Installation
 
-Add `PageComponentKit` via Swift Package Manager in your `Package.swift`:
+Add `StageKit` via Swift Package Manager in your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/your-org/SwiftPageArchitecture.git", from: "1.0.0")
+    .package(url: "https://github.com/FeliksLv01/PageComponentKit.git", from: "1.0.0")
 ],
 targets: [
     .target(
         name: "YourApp",
-        dependencies: ["PageComponentKit"],
+        dependencies: ["StageKit"],
         swiftSettings: [.defaultIsolation(MainActor.self)]
     )
 ]
 ```
 
-> **Note**: If your target does not enable `.defaultIsolation(MainActor.self)`, annotate your components and page definitions with `@MainActor`.
+> **Note**: If your target does not enable `.defaultIsolation(MainActor.self)`, annotate your components and stage definitions with `@MainActor`.
 
 ---
 
 ## Quick Start
 
 ```swift
-import PageComponentKit
+import StageKit
 import UIKit
 
 struct RoomState {
@@ -86,9 +87,17 @@ struct RoomState {
     let isLinked: Bool
 }
 
-@PageComponent
+extension AnchorID {
+    static let content: AnchorID = "content"
+}
+
+@Component
 final class RoomTitleComponent {
     private lazy var label = UILabel()
+
+    static func layoutContribution(for state: RoomState) -> LayoutContribution? {
+        LayoutContribution(in: .content, order: 0, node: node())
+    }
 
     func update(_ state: RoomState) {
         label.text = state.title
@@ -97,7 +106,7 @@ final class RoomTitleComponent {
     func makeView() -> UILabel { label }
 }
 
-@PageComponent
+@Component
 final class MicPanelComponent {
     typealias State = RoomState
 
@@ -107,10 +116,15 @@ final class MicPanelComponent {
         return label
     }()
 
+    static func layoutContribution(for state: RoomState) -> LayoutContribution? {
+        guard state.isLinked else { return nil }
+        return LayoutContribution(in: .content, order: 1, node: node())
+    }
+
     func makeView() -> UILabel { label }
 }
 
-struct RoomPage: PageDefinition {
+struct RoomStage: Stage {
     typealias State = RoomState
     typealias Content = UIView
 
@@ -119,54 +133,26 @@ struct RoomPage: PageDefinition {
         registry.register(MicPanelComponent.self)
     }
 
-    @PageLayoutBuilder
-    static func layout(for state: RoomState) -> PageLayoutNode {
-        PageVStack(alignment: .leading, spacing: 8) {
-            RoomTitleComponent.node()
-            if state.isLinked {
-                MicPanelComponent.node()
-            }
-        }
-        .padding(16)
-        .safeArea()
+    static func layout(for state: RoomState) -> LayoutNode {
+        Anchor(.content, layout: .vStack(alignment: .leading, spacing: 8))
+            .padding(16)
+            .safeArea()
     }
 }
 
 // Host with zero lifecycle boilerplate:
-let runtime = try PageRuntime(RoomPage())
-let viewController = PageHostingViewController(runtime: runtime)
+let runtime = try StageRuntime(RoomStage())
+let viewController = StageViewController(runtime: runtime)
 try runtime.apply(RoomState(title: "Evening Live", isLinked: true), session: "room-1")
 ```
 
-- `@PageComponent` infers a kebab-case ID by stripping a trailing `Component` suffix (`RoomTitleComponent.id == "room-title"`), or accepts an explicit ID such as `@PageComponent("room.title")`.
-- `registerComponents(in:)` supports conditional registration (`if` / `#if DEBUG` / feature flags) and modular extensions on `PageComponentRegistry`, scaling cleanly from small pages to large feature teams.
-- `PageHostingViewController` automatically forwards `viewWillAppear`, `viewDidAppear`, `viewWillDisappear`, and `viewDidDisappear` to mounted components.
+- `registerComponents(in:)` supports conditional registration (`if` / `#if DEBUG` / feature flags) and modular extensions on `ComponentRegistry`.
+- When `layoutContribution(for:)` returns `nil`, the component is **not even instantiated**.
+- Returning an explicit `LayoutNode` tree (local DSL or decoded from JSON) overrides anchor self-declarations automatically.
 
 ---
 
-## Flat Pure-Frame Layout Engine
-
-`PageLayoutEngine` evaluates `PageLayoutNode` in two linear passes without `UIStackView` or global Auto Layout:
-
-1. **Measure**: Top-down `PageProposedSize` -> bottom-up cached `MeasuredNode` tree. Every leaf component is measured **at most once** per layout pass.
-   - Views can implement `PageSizeFitting` for custom O(1) measurement.
-   - Views with internal Auto Layout constraints automatically fall back to local `systemLayoutSizeFitting` without participating in a global constraint graph.
-   - Plain UIKit views (`UILabel`, `UIButton`, etc.) use `sizeThatFits`.
-2. **Place**: Computes pixel-aligned `CGRect` frames and assigns `view.frame` directly on flat subviews of `PageCanvasView` in declaration z-order.
-
-### Supported Primitives & Modifiers
-
-- **Containers**: `PageVStack(alignment:spacing:)`, `PageHStack(alignment:spacing:)`, `PageZStack(alignment:)`, `PageSpacer(minLength:)`
-- **Modifiers**: `.padding(...)`, `.frame(width:height:relativeWidth:relativeHeight:minWidth:maxWidth:minHeight:maxHeight:aspectRatio:alignment:)`, `.fill(alignment:)`, `.offset(x:y:)`, `.safeArea(_:)`, `.layoutPriority(_:)`
-- **Control Flow**: `@PageLayoutBuilder` supports `if`, `if-else`, `switch`, and `for`. Empty branches are omitted without inserting extra spacing.
-- **Dynamic JSON**: Encode and decode any `PageLayoutNode` tree directly with `JSONEncoder` / `JSONDecoder` (see [DynamicLayout.swift](Demo/Sources/LiveRoom/Layout/DynamicLayout.swift)).
-- **External Containers (e.g. React Native)**: Call `canvas.registerExternalContainer(containerView, for: MyComponent.self)` to mount a component into an external placeholder view while preserving runtime reuse and lifecycle.
-
----
-
-## Scoped Service Injection
-
-Define a protocol, register an entry on `PageServices`, and inject it with `@PageInjected`:
+## Scoped Service Injection & DataBoard
 
 ```swift
 @MainActor
@@ -174,47 +160,39 @@ protocol RoomGifting: AnyObject {
     func send(_ gift: RoomGift)
 }
 
-extension PageServices {
-    var roomGifting: PageServiceEntry<any RoomGifting> { service() }
+extension Services {
+    var roomGifting: ServiceEntry<any RoomGifting> { service() }
 
     func registerRoomGiftService() {
-        roomGifting.register { RoomGiftService() }.scope(.shared)
+        roomGifting.register { resolver in
+            RoomGiftService(messages: resolver.service(\.roomMessages))
+        }.scope(.shared)
     }
-}
-
-@PageComponent
-final class GiftButtonComponent {
-    typealias State = RoomState
-    @PageInjected(\.roomGifting) private var gifts
-    private lazy var button = UIButton()
-
-    func makeView() -> UIButton { button }
 }
 ```
 
 | Scope | Lifetime & Sharing | Example |
 | :--- | :--- | :--- |
-| `.unique` | One instance per injected property per component binding; stopped on `unbind`. | Preview countdown timer |
-| `.shared` *(default)* | Shared within the active session while at least one mounted component declares it. | Gift event bus |
-| `.cached` | Retained across layout changes in the session until session switch or `runtime.close()`. | Media playback / IM client |
+| `.unique` | One instance per injected property per binding; stopped on `unbind`. | Preview countdown timer |
+| `.shared` *(default)* | Shared within the active session while any mounted component declares it. | Gift event bus |
+| `.cached` | Retained across layout changes until session switch or `runtime.close()`. | Room chat client |
+| `.runtime` | Retained across session switches for the entire `StageRuntime` lifetime. | Media player pool / IM socket |
 
----
-
-## Component & Session Lifecycle
-
-- **In-session layout update**: Components still present in the new `PageLayoutNode` tree keep their instance and `UIView` and receive `update(_:)`; new components receive `bind(_:)` -> `willMount()` -> `didMount()`; removed components receive `willUnmount()` -> `didUnmount()` -> `unbind()`.
-- **Session switch**: Components present in both sessions keep their instance and `UIView`. `PageRuntime` unbinds the old session, stops scoped services, and re-binds with the new session and services.
-- **Teardown**: `try runtime.close()` unmounts views, unbinds all components, and stops all running services.
+- `@Injected` is **lazy by default** — services are not instantiated during `init()` or `bind(_:)`, only on first property read.
+- Declare an optional property (`@Injected(\.analytics) private var analytics: (any Analytics)?` or `@Injected private var analytics: (any Analytics)?`) for feature-flagged services that resolve to `nil` when unregistered.
+- **Coexisting with [Factory](https://github.com/hmlongco/Factory)**: `Factory` manages app-wide singletons while `StageKit` manages session/component-scoped services. Bridge app-level dependencies inside `autoRegister(in:)` (so component files only `import StageKit`), or qualify `@Factory.Injected` and `@StageKit.Injected` when importing both in the same file (`@Component` ignores non-`StageKit` attributes).
+- Use `context.dataBoard.send(true, for: .liveShouldMute, cache: true)` and `context.dataBoard.subscribe(to: .liveShouldMute)` for type-safe reactive messaging without coupling views to your view controller.
+- Use `context.component(conformingTo: (any SomeProtocol).self)` for direct, type-safe component-to-component protocol lookups.
 
 ---
 
 ## LiveRoomDemo
 
-Open [Demo/LiveRoomDemo.xcodeproj](Demo/LiveRoomDemo.xcodeproj), select the `LiveRoomDemo` scheme on an iOS Simulator, and tap the **直播** tab:
+Open [Demo/LiveRoomDemo.xcodeproj](Demo/LiveRoomDemo.xcodeproj), select the `LiveRoomDemo` scheme on an iOS Simulator, and tap **直播**:
 
-- **Preview -> Fullscreen Handoff**: Seamless player and component view reuse across two view controllers sharing one `PageRuntime`.
-- **Vertical Room Paging**: Three room types (`video`, `voice`, `party`) with conditional layouts, distinct toolbars, and reused stage/player resources.
-- **JSON Dynamic Layout**: Enable **DynamicLayout** in the overflow menu to decode a live `PageLayoutNode` JSON tree that repositions the mic bar and dynamically inserts, moves, and resizes an overlay widget.
+- **Zero-Component Skeleton**: [LiveRoomDefinition.swift](Demo/Sources/LiveRoom/Layout/LiveRoomDefinition.swift) declares only semantic `Anchor`s; every component self-declares its placement.
+- **Preview -> Fullscreen Handoff**: Seamless player and view reuse across controllers sharing one `StageRuntime`.
+- **JSON Dynamic Layout**: Enable **DynamicLayout** in the overflow menu to decode a `LayoutNode` JSON tree that overrides the skeleton, repositions the mic bar, and resizes an overlay widget.
 
 ---
 
@@ -226,4 +204,4 @@ swift test
 
 ## License
 
-`PageComponentKit` is released under the [MIT License](LICENSE).
+`StageKit` is released under the [MIT License](LICENSE).

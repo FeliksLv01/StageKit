@@ -1,4 +1,4 @@
-import PageComponentKit
+import StageKit
 import Testing
 
 private enum ScreenState {
@@ -15,29 +15,29 @@ private enum History {
 @MainActor
 private protocol Playing: AnyObject {}
 
-private final class Playback: PageService, Playing {
-    func start(in session: PageSessionID) { History.events.append("playback.start.\(session.rawValue)") }
+private final class Playback: Service, Playing {
+    func start(in session: SessionID) { History.events.append("playback.start.\(session.rawValue)") }
     func stop() { History.events.append("playback.stop") }
 }
 
-private final class Conversation: PageService {
-    func start(in session: PageSessionID) { History.events.append("conversation.start.\(session.rawValue)") }
+private final class Conversation: Service {
+    func start(in session: SessionID) { History.events.append("conversation.start.\(session.rawValue)") }
     func stop() { History.events.append("conversation.stop") }
 }
 
-private final class MissingService: PageService {
-    func start(in session: PageSessionID) {}
+private final class MissingService: Service {
+    func start(in session: SessionID) {}
     func stop() {}
 }
 
 @MainActor
-@PageComponent(services: [Conversation.self])
+@Component(services: [Conversation.self])
 private final class MainComponent {
-    @PageInjected private var playback: any Playing
+    @Injected private var playback: any Playing
 
     init() { History.events.append("main.init") }
 
-    func bind(_ context: PageContext<ScreenState>) {
+    func bind(_ context: Context<ScreenState>) {
         #expect(context.service((any Playing).self) === playback)
         #expect(context.service(Conversation.self) != nil)
         #expect(context.service(MissingService.self) == nil)
@@ -50,9 +50,9 @@ private final class MainComponent {
 }
 
 @MainActor
-@PageComponent("guest", services: [(any Playing).self])
+@Component("guest", services: [(any Playing).self])
 private final class GuestComponent {
-    func bind(_ context: PageContext<ScreenState>) {
+    func bind(_ context: Context<ScreenState>) {
         #expect(context.service((any Playing).self) != nil)
         #expect(context.service(Conversation.self) == nil)
         History.events.append("guest.bind")
@@ -63,14 +63,14 @@ private final class GuestComponent {
 }
 
 @MainActor
-@PageComponent("missing", services: [MissingService.self])
+@Component("missing", services: [MissingService.self])
 private final class UnconfiguredComponent {
     typealias State = ScreenState
     func makeView() -> TestView { TestView() }
 }
 
 @MainActor
-private struct TestPage: PageDefinition {
+private struct TestPage: Stage {
     typealias Content = TestView
     typealias State = ScreenState
 
@@ -80,29 +80,29 @@ private struct TestPage: PageDefinition {
         registry.register(UnconfiguredComponent.self)
     }
 
-    func autoRegister(in services: PageServices) {
+    func autoRegister(in services: Services) {
         services.service(Conversation.self).register { Conversation() }.scope(.cached)
         services.service((any Playing).self).register { Playback() }.scope(.shared)
     }
 
-    @PageLayoutBuilder
-    static func layout(for state: ScreenState) -> PageLayoutNode {
+    @LayoutBuilder
+    static func layout(for state: ScreenState) -> LayoutNode {
         switch state {
         case .empty:
-            PageLayoutNode.empty
+            LayoutNode.empty
         case .collapsed, .expanded:
-            PageVStack {
+            VStack {
                 MainComponent.node()
                 if state == .expanded {
                     GuestComponent.node()
                 }
             }
         case .moved:
-            PageZStack {
+            ZStack {
                 MainComponent.node()
             }
         case .duplicate:
-            PageVStack {
+            VStack {
                 for _ in 0..<2 {
                     MainComponent.node()
                 }
@@ -115,11 +115,11 @@ private struct TestPage: PageDefinition {
 
 @Suite(.serialized)
 @MainActor
-struct PageRuntimeTests {
+struct StageRuntimeTests {
     @Test
     func changesInLayoutReuseComponentsAndSharedServices() throws {
         History.events = []
-        let runtime = try PageRuntime(TestPage())
+        let runtime = try StageRuntime(TestPage())
         #expect(runtime.service((any Playing).self) == nil)
 
         try runtime.apply(.collapsed, session: "A")
@@ -145,7 +145,7 @@ struct PageRuntimeTests {
     @Test
     func switchingSessionsUnbindsBeforeStoppingServicesAndReusesComponent() throws {
         History.events = []
-        let runtime = try PageRuntime(TestPage())
+        let runtime = try StageRuntime(TestPage())
         try runtime.apply(.collapsed, session: "A")
 
         let initialView = try #require(runtime.view(for: MainComponent.self))
@@ -169,27 +169,27 @@ struct PageRuntimeTests {
 
     @Test
     func typedNodeAndDynamicIDResolveTheSameMountedView() throws {
-        let runtime = try PageRuntime(TestPage())
+        let runtime = try StageRuntime(TestPage())
         try runtime.apply(.collapsed, session: "A")
         let native = MainComponent.node()
-        let decoded = PageLayoutNode.component("main")
+        let decoded = LayoutNode.component("main")
         let view = try #require(runtime.view(for: MainComponent.self))
         #expect(native == decoded)
-        #expect(runtime.view(for: PageComponentID("main")) === view)
+        #expect(runtime.view(for: ComponentID("main")) === view)
         #expect(runtime.view(for: GuestComponent.self) == nil)
     }
 
     @Test
     func invalidConfigurationsLeaveCurrentSessionUntouched() throws {
         History.events = []
-        let runtime = try PageRuntime(TestPage())
+        let runtime = try StageRuntime(TestPage())
         try runtime.apply(.collapsed, session: "A")
 
         History.events = []
-        #expect(throws: PageConfigurationError.duplicatePlacement(MainComponent.id)) {
+        #expect(throws: StageError.duplicatePlacement(MainComponent.id)) {
             try runtime.apply(.duplicate, session: "B")
         }
-        #expect(throws: PageConfigurationError.missingService(component: UnconfiguredComponent.id, service: "MissingService")) {
+        #expect(throws: StageError.missingService(component: UnconfiguredComponent.id, service: "MissingService")) {
             try runtime.apply(.missingDependency, session: "B")
         }
         #expect(runtime.session == "A")
@@ -200,13 +200,13 @@ struct PageRuntimeTests {
 
     @Test
     func registryRegistrationSupportsNonMacroPagesAndDetectsDuplicates() throws {
-        struct RegistryPage: PageDefinition {
+        struct RegistryPage: Stage {
             typealias State = ScreenState
             typealias Content = TestView
 
             let duplicate: Bool
 
-            func registerComponents(in registry: PageComponentRegistry<ScreenState, TestView>) {
+            func registerComponents(in registry: ComponentRegistry<ScreenState, TestView>) {
                 registry.register(MainComponent.self)
                 registry.register(GuestComponent.self)
                 if duplicate {
@@ -214,14 +214,14 @@ struct PageRuntimeTests {
                 }
             }
 
-            func autoRegister(in services: PageServices) {
+            func autoRegister(in services: Services) {
                 services.service(Conversation.self).register { Conversation() }.scope(.cached)
                 services.service((any Playing).self).register { Playback() }.scope(.shared)
             }
 
-            @PageLayoutBuilder
-            static func layout(for state: ScreenState) -> PageLayoutNode {
-                PageVStack {
+            @LayoutBuilder
+            static func layout(for state: ScreenState) -> LayoutNode {
+                VStack {
                     MainComponent.node()
                     if state == .expanded {
                         GuestComponent.node()
@@ -230,14 +230,14 @@ struct PageRuntimeTests {
             }
         }
 
-        let runtime = try PageRuntime(RegistryPage(duplicate: false))
+        let runtime = try StageRuntime(RegistryPage(duplicate: false))
         try runtime.apply(.expanded, session: "A")
         #expect(runtime.view(for: MainComponent.self) != nil)
         #expect(runtime.view(for: GuestComponent.self) != nil)
         try runtime.close()
 
-        #expect(throws: PageConfigurationError.duplicateComponent(MainComponent.id)) {
-            _ = try PageRuntime(RegistryPage(duplicate: true))
+        #expect(throws: StageError.duplicateComponent(MainComponent.id)) {
+            _ = try StageRuntime(RegistryPage(duplicate: true))
         }
     }
 }

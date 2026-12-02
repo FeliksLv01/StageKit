@@ -1,10 +1,10 @@
 import AVFoundation
 import Foundation
-import PageComponentKit
+import StageKit
 
 final class RoomPlaybackCache {
     struct Key: Equatable {
-        let room: PageSessionID
+        let room: SessionID
         let url: URL
     }
 

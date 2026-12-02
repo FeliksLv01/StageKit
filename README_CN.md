@@ -1,4 +1,4 @@
-# PageComponentKit
+# StageKit
 
 [![Swift](https://img.shields.io/badge/Swift-6.4-orange.svg?style=flat-square)](https://swift.org)
 [![Platforms](https://img.shields.io/badge/Platforms-iOS%2017%2B%20%7C%20macOS%2014%2B-blue.svg?style=flat-square)](https://developer.apple.com)
@@ -6,16 +6,17 @@
 
 [English](README.md) | **中文**
 
-一套基于 Swift 宏的高性能 UIKit 页面组件化框架——内置 **O(N) 扁平纯 Frame 声明式布局引擎**、**按 ID 跨会话复用组件与视图**，以及 **基于协议的作用域依赖注入**。
+一套基于 Swift 宏的高性能 **无限流与多层舞台组件容器框架**——专为直播间、短视频流、语音房及复杂互动播放场景设计。
 
 ---
 
 ## 核心特性
 
-- **零 `UIStackView` / 全局 Auto Layout 开销**：`PageVStack`、`PageHStack`、`PageZStack`、`PageSpacer` 都是纯值类型布局节点，不创建任何中间容器视图。`PageLayoutEngine` 通过一次 O(N) 两阶段求解（`measure` → `place`）直接给扁平画布 `PageCanvasView` 上的组件视图赋 `frame`。
-- **本地 DSL 与动态 JSON 同一套模型**：`PageLayoutNode` 原生遵循 `Codable`（通过 `PageLength` 安全序列化 `.infinity`）。本地 `@PageLayoutBuilder`（支持 `if` / `else` / `switch` / `for`）、服务端 JSON 下发与 AI 生成布局完全共用同一套树结构。
-- **按 ID 复用，无惧结构变化**：组件复用基于 `PageComponentID` 而非树位置。条件分支切换或组件移动位置时，原有组件实例与 `UIView` 直接复用，仅更新 `frame` 和状态。
-- **编译期宏校验 + 作用域 Service DI**：通过 `@PageInjected` 声明依赖，`@PageComponent` 在编译期收集依赖清单，`PageRuntime` 在应用布局前校验注册完整性并按 `.unique` / `.shared` / `.cached` 作用域自动启停。
+- **O(N) 扁平纯 Frame 布局引擎（`LayoutEngine`）**：`VStack`、`HStack`、`ZStack`、`Spacer` 均为纯值类型节点，零 `UIStackView`、零全局 Auto Layout 约束求解，所有组件视图平铺在 `StageCanvas` 上。
+- **组件自声明 + 骨架锚点解耦（`Anchor`）**：VC 和布局骨架只需声明语义锚点（`stage`、`topBar`、`bottomBar`、`trailingOverlay`），无需 import 任何具体业务组件；各组件通过 `layoutContribution(for:)` 自声明挂载点、顺序、可见性与尺寸，同时支持独立布局类或服务端 `Codable` JSON 树无缝覆盖。
+- **强类型 `DataBoard` & 组件协议通信**：支持可选缓存的响应式 KV 总线 + 零 runtime 魔法的 `context.component(conformingTo:)` / `components(conformingTo:)`，彻底消除 VC 与组件 View 之间的回调胶水。
+- **编译期宏校验 + 4 档作用域 DI**：支持 `@Injected`（非空为强依赖、可空类型为弱依赖）、Service 间工厂依赖注入（`register { resolver in ... }`）与 `.unique` / `.shared` / `.cached` / `.runtime` 四档生命周期。
+- **无限流可见性状态机 & 资源交接池**：内置 `Visibility`（`.offScreen` / `.onScreen` / `.willCenter` / `.centered`）与带 TTL 自动回收的 `HandoffPool`，支持预览流 → 全屏房无缝移交播放器。
 
 ---
 
@@ -23,23 +24,24 @@
 
 ```mermaid
 flowchart LR
-    State["页面状态 + SessionID"] --> Def["PageDefinition.layout(for:)"]
-    Def --> Tree["PageLayoutNode (DSL / JSON)"]
-    Tree --> Runtime["PageRuntime\n(Diff · 组件复用 · Service 作用域)"]
-    Runtime --> Canvas["PageCanvasView / PageHostingViewController"]
-    Canvas --> Engine["PageLayoutEngine\n(O(N) Measure -> Place)"]
+    State["状态 + SessionID"] --> Skeleton["Stage.layout(for:)\n(骨架锚点或 JSON)"]
+    Skeleton --> Resolve["锚点展开\n(收集组件自声明)"]
+    Resolve --> Runtime["StageRuntime\n(复用 · 作用域 DI · DataBoard · 可见性)"]
+    Runtime --> Canvas["StageCanvas / StageViewController"]
+    Canvas --> Engine["LayoutEngine\n(O(N) Measure -> Place)"]
     Engine --> Views["扁平 UIView 子视图\n(直接赋值 CGRect)"]
 ```
 
 | 职责 | 对应类型 |
 | :--- | :--- |
-| 组件生命周期、状态绑定与懒加载视图 | `PageComponent`、`@PageComponent` |
-| 页面组件注册、Service 注册与布局声明 | `PageDefinition`、`PageComponentRegistry` |
-| 纯值类型、可序列化的声明式布局树 | `PageLayoutNode`、`@PageLayoutBuilder` |
-| O(N) 两阶段纯 Frame 布局求解器 | `PageLayoutEngine`、`PageProposedSize` |
-| 扁平 UIKit 画布与自动 VC 生命周期托管 | `PageCanvasView`、`PageHostingViewController` |
-| 会话级共享能力与宏依赖注入 | `PageService`、`PageServices`、`@PageInjected` |
-| 布局对比、组件复用与会话管理 | `PageRuntime` |
+| 组件生命周期、自声明布局与懒加载视图 | `Component`、`@Component`、`LayoutContribution` |
+| 舞台组件注册、Service 注册与骨架/动态布局 | `Stage`、`ComponentRegistry` |
+| 纯值类型、可序列化的声明式布局树与锚点 | `LayoutNode`、`@LayoutBuilder`、`Anchor` |
+| O(N) 两阶段纯 Frame 布局求解器 | `LayoutEngine`、`ProposedSize` |
+| 扁平 UIKit 画布与自动 VC 生命周期托管 | `StageCanvas`、`StageViewController` |
+| 强类型响应式 KV 总线与 TTL 资源交接池 | `DataBoard`、`DataKey`、`HandoffPool` |
+| 作用域 Service、Service 间依赖与属性注入 | `Service`、`Services`、`@Injected` |
+| 布局 Diff、组件复用、可见性与会话编排 | `StageRuntime`、`Visibility` |
 
 ---
 
@@ -59,25 +61,25 @@ flowchart LR
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/your-org/SwiftPageArchitecture.git", from: "1.0.0")
+    .package(url: "https://github.com/FeliksLv01/PageComponentKit.git", from: "1.0.0")
 ],
 targets: [
     .target(
         name: "YourApp",
-        dependencies: ["PageComponentKit"],
+        dependencies: ["StageKit"],
         swiftSettings: [.defaultIsolation(MainActor.self)]
     )
 ]
 ```
 
-> **提示**：如果业务 target 未开启 `.defaultIsolation(MainActor.self)`，请在组件和页面定义上显式标注 `@MainActor`。
+> **提示**：如果业务 target 未开启 `.defaultIsolation(MainActor.self)`，请在组件和舞台定义上显式标注 `@MainActor`。
 
 ---
 
 ## 快速开始
 
 ```swift
-import PageComponentKit
+import StageKit
 import UIKit
 
 struct RoomState {
@@ -85,9 +87,17 @@ struct RoomState {
     let isLinked: Bool
 }
 
-@PageComponent
+extension AnchorID {
+    static let content: AnchorID = "content"
+}
+
+@Component
 final class RoomTitleComponent {
     private lazy var label = UILabel()
+
+    static func layoutContribution(for state: RoomState) -> LayoutContribution? {
+        LayoutContribution(in: .content, order: 0, node: node())
+    }
 
     func update(_ state: RoomState) {
         label.text = state.title
@@ -96,7 +106,7 @@ final class RoomTitleComponent {
     func makeView() -> UILabel { label }
 }
 
-@PageComponent
+@Component
 final class MicPanelComponent {
     typealias State = RoomState
 
@@ -106,10 +116,15 @@ final class MicPanelComponent {
         return label
     }()
 
+    static func layoutContribution(for state: RoomState) -> LayoutContribution? {
+        guard state.isLinked else { return nil }
+        return LayoutContribution(in: .content, order: 1, node: node())
+    }
+
     func makeView() -> UILabel { label }
 }
 
-struct RoomPage: PageDefinition {
+struct RoomStage: Stage {
     typealias State = RoomState
     typealias Content = UIView
 
@@ -118,52 +133,26 @@ struct RoomPage: PageDefinition {
         registry.register(MicPanelComponent.self)
     }
 
-    @PageLayoutBuilder
-    static func layout(for state: RoomState) -> PageLayoutNode {
-        PageVStack(alignment: .leading, spacing: 8) {
-            RoomTitleComponent.node()
-            if state.isLinked {
-                MicPanelComponent.node()
-            }
-        }
-        .padding(16)
-        .safeArea()
+    static func layout(for state: RoomState) -> LayoutNode {
+        Anchor(.content, layout: .vStack(alignment: .leading, spacing: 8))
+            .padding(16)
+            .safeArea()
     }
 }
 
 // 零生命周期样板接入：
-let runtime = try PageRuntime(RoomPage())
-let viewController = PageHostingViewController(runtime: runtime)
+let runtime = try StageRuntime(RoomStage())
+let viewController = StageViewController(runtime: runtime)
 try runtime.apply(RoomState(title: "晚间直播", isLinked: true), session: "room-1")
 ```
 
-- `@PageComponent` 会自动去掉类名末尾的 `Component` 并转为短横线 ID（如 `RoomTitleComponent.id == "room-title"`），也可显式指定 `@PageComponent("room.title")`。
-- `registerComponents(in:)` 支持条件注册（`if` / `#if DEBUG` / 灰度开关）以及按业务模块扩展 `PageComponentRegistry`，不会随组件数量膨胀。
-- `PageHostingViewController` 自动转发 `viewWillAppear` / `viewDidAppear` / `viewWillDisappear` / `viewDidDisappear`，无需手写透传代码。
+- `registerComponents(in:)` 支持条件注册（`if` / `#if DEBUG` / 灰度开关）及按业务模块扩展 `ComponentRegistry`，不会随组件增多膨胀。
+- `layoutContribution(for:)` 返回 `nil` 时，组件**连实例都不会创建**。
+- 当 `layout(for:)` 返回显式 `LayoutNode` 树（本地 DSL 或服务端 JSON 解码）时，会自动覆盖组件自声明。
 
 ---
 
-## 扁平纯 Frame 布局引擎
-
-`PageLayoutEngine` 不依赖 `UIStackView` 和全局 Auto Layout，在 `layoutSubviews` 中做两遍线性遍历：
-
-1. **Measure（测量）**：自顶向下传入 `PageProposedSize`，自底向上缓存 `MeasuredNode` 尺寸，每个叶子组件单次布局**最多测量一次**。
-   - 视图可遵循 `PageSizeFitting` 实现自定义 O(1) 测量。
-   - 内部使用了 Auto Layout 的组件视图会自动回退到局部 `systemLayoutSizeFitting`，不参与全局页面约束求解。
-   - 普通 UIKit 控件（`UILabel`、`UIButton` 等）直接使用 `sizeThatFits`。
-2. **Place（定位）**：基于缓存尺寸计算像素对齐的 `CGRect`，直接赋值给 `PageCanvasView` 的扁平子视图，声明顺序即 z-order。
-
-### 支持的布局原语与修饰符
-
-- **容器**：`PageVStack(alignment:spacing:)`、`PageHStack(alignment:spacing:)`、`PageZStack(alignment:)`、`PageSpacer(minLength:)`
-- **修饰符**：`.padding(...)`、`.frame(width:height:relativeWidth:relativeHeight:minWidth:maxWidth:minHeight:maxHeight:aspectRatio:alignment:)`、`.fill(alignment:)`、`.offset(x:y:)`、`.safeArea(_:)`、`.layoutPriority(_:)`
-- **条件语句**：`@PageLayoutBuilder` 原生支持 `if`、`if-else`、`switch`、`for`，空分支自动忽略且不占间距。
-- **动态 JSON 布局**：任何 `PageLayoutNode` 均可直接通过 `JSONEncoder` / `JSONDecoder` 编解码（完整示例见 [DynamicLayout.swift](Demo/Sources/LiveRoom/Layout/DynamicLayout.swift)）。
-- **外部容器逃生舱（如 RN 占位容器）**：调用 `canvas.registerExternalContainer(containerView, for: MyComponent.self)` 即可将指定组件挂载到外部容器，同时保留完整的复用和生命周期管理。
-
----
-
-## 作用域 Service 注入
+## 作用域 Service 注入与 DataBoard
 
 ```swift
 @MainActor
@@ -171,21 +160,14 @@ protocol RoomGifting: AnyObject {
     func send(_ gift: RoomGift)
 }
 
-extension PageServices {
-    var roomGifting: PageServiceEntry<any RoomGifting> { service() }
+extension Services {
+    var roomGifting: ServiceEntry<any RoomGifting> { service() }
 
     func registerRoomGiftService() {
-        roomGifting.register { RoomGiftService() }.scope(.shared)
+        roomGifting.register { resolver in
+            RoomGiftService(messages: resolver.service(\.roomMessages))
+        }.scope(.shared)
     }
-}
-
-@PageComponent
-final class GiftButtonComponent {
-    typealias State = RoomState
-    @PageInjected(\.roomGifting) private var gifts
-    private lazy var button = UIButton()
-
-    func makeView() -> UIButton { button }
 }
 ```
 
@@ -193,7 +175,14 @@ final class GiftButtonComponent {
 | :--- | :--- | :--- |
 | `.unique` | 每个注入属性在一次组件绑定期间独享实例，解绑即停止。 | 预览入口倒计时 |
 | `.shared`（默认） | 当前会话内共享，最后一个声明该依赖的组件卸载后停止。 | 送礼事件流 |
-| `.cached` | 当前会话内持续保留，直到切换会话或调用 `runtime.close()`。 | 播放器与模拟 IM 服务 |
+| `.cached` | 当前会话内持续保留，直到切换会话或调用 `runtime.close()`。 | 房间聊天室服务 |
+| `.runtime` | 跨会话持续存活，直到整个 `StageRuntime.close()`。 | 播放器池 / IM 长连接 |
+
+- `@Injected` **默认懒加载（Lazy）**：组件 `init()` 和 `bind(_:)` 时不创建实例，仅在首次读取该属性时触发创建并调用 `start(in:)`。
+- 属性声明为可空类型（如 `@Injected(\.analytics) private var analytics: (any Analytics)?` 或 `@Injected private var analytics: (any Analytics)?`）即自动作为可选依赖，未注册时安全返回 `nil`。
+- **与 [Factory](https://github.com/hmlongco/Factory) 共存**：`Factory` 适合管理 App 级全局依赖，`StageKit` 专注管理会话/组件作用域服务。推荐在 `autoRegister(in:)` 中桥接全局依赖（业务组件无需 `import Factory`）；若同一文件同时引入两者，使用 `@Factory.Injected` 与 `@StageKit.Injected` 区分即可（`@Component` 宏会自动忽略非 `StageKit` 属性）。
+- 使用 `context.dataBoard.send(true, for: .liveShouldMute, cache: true)` 和 `context.dataBoard.subscribe(to: .liveShouldMute)` 做强类型响应式组件通信。
+- 使用 `context.component(conformingTo: (any SomeProtocol).self)` 做零 runtime 魔法的组件间协议查找。
 
 ---
 
@@ -201,9 +190,9 @@ final class GiftButtonComponent {
 
 打开 [Demo/LiveRoomDemo.xcodeproj](Demo/LiveRoomDemo.xcodeproj)，选择 `LiveRoomDemo` 和 iPhone 模拟器运行，点击底部 **「直播」** Tab：
 
-- **预览进房无缝衔接**：预览页与全屏页共享同一个 `PageRuntime`，舞台组件与播放器无缝接续。
-- **上下滑切房**：视频房 / 语音房 / 派对房通过条件语句切换布局和底栏，组件实例跨房复用。
-- **动态 JSON 布局**：在「更多 → 启用 DynamicLayout」中演示直接解码 `PageLayoutNode` JSON 树来调整麦位、动态增删浮层并实时改变浮层位置与尺寸。
+- **零组件硬编码骨架**：[LiveRoomDefinition.swift](Demo/Sources/LiveRoom/Layout/LiveRoomDefinition.swift) 仅声明 6 个语义 `Anchor`，各组件在自身文件中自声明布局。
+- **预览进房无缝衔接**：预览页与全屏页共享同一个 `StageRuntime`，舞台组件与播放器无缝接续。
+- **动态 JSON 布局**：在「更多 → 启用 DynamicLayout」中直接解码 `LayoutNode` JSON 树覆盖骨架，动态调整麦位并移位缩放浮层。
 
 ---
 

@@ -1,36 +1,36 @@
 import CoreGraphics
 import Foundation
-import PageComponentKit
+import StageKit
 import Testing
 
-struct PageLayoutEngineTests {
+struct LayoutEngineTests {
     @Test func verticalStackWithSpacerAndSafeAreaComputesExactFrames() {
-        let layout = PageZStack {
-            PageLayoutNode.component("stage").fill()
+        let layout = ZStack {
+            LayoutNode.component("stage").fill()
 
-            PageVStack(spacing: 8) {
-                PageLayoutNode.component("header")
-                PageSpacer(minLength: 8)
-                PageLayoutNode.component("chat")
-                PageLayoutNode.component("toolbar")
+            VStack(spacing: 8) {
+                LayoutNode.component("header")
+                Spacer(minLength: 8)
+                LayoutNode.component("chat")
+                LayoutNode.component("toolbar")
             }
             .padding(top: 6, leading: 14, bottom: 8, trailing: 14)
             .safeArea()
         }
 
-        let metrics = PageLayoutMetrics(
-            safeAreaInsets: PageEdgeInsets(top: 44, leading: 0, bottom: 34, trailing: 0),
+        let metrics = LayoutMetrics(
+            safeAreaInsets: LayoutInsets(top: 44, leading: 0, bottom: 34, trailing: 0),
             displayScale: 2
         )
 
-        let sizes: [PageComponentID: CGSize] = [
+        let sizes: [ComponentID: CGSize] = [
             "stage": .zero,
             "header": CGSize(width: 200, height: 40),
             "chat": CGSize(width: 200, height: 120),
             "toolbar": CGSize(width: 200, height: 48),
         ]
 
-        let result = PageLayoutEngine.layout(
+        let result = LayoutEngine.layout(
             layout,
             in: CGRect(x: 0, y: 0, width: 390, height: 844),
             metrics: metrics
@@ -55,18 +55,18 @@ struct PageLayoutEngineTests {
     }
 
     @Test func horizontalStackAlignmentsAndSpacerWork() {
-        let layout = PageHStack(alignment: .center, spacing: 10) {
-            PageLayoutNode.component("left")
-            PageSpacer()
-            PageLayoutNode.component("right")
+        let layout = HStack(alignment: .center, spacing: 10) {
+            LayoutNode.component("left")
+            Spacer()
+            LayoutNode.component("right")
         }
 
-        let sizes: [PageComponentID: CGSize] = [
+        let sizes: [ComponentID: CGSize] = [
             "left": CGSize(width: 60, height: 20),
             "right": CGSize(width: 80, height: 40),
         ]
 
-        let result = PageLayoutEngine.layout(
+        let result = LayoutEngine.layout(
             layout,
             in: CGRect(x: 0, y: 0, width: 300, height: 60)
         ) { id, _ in
@@ -78,16 +78,16 @@ struct PageLayoutEngineTests {
     }
 
     @Test func relativeWidthMaxWidthAspectRatioAndOffsetResolveAccurately() {
-        let layout = PageZStack {
-            PageLayoutNode.component("gift")
+        let layout = ZStack {
+            LayoutNode.component("gift")
                 .frame(relativeWidth: 0.88, maxWidth: 354, aspectRatio: 1)
 
-            PageLayoutNode.component("event")
+            LayoutNode.component("event")
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                 .offset(x: -14, y: -24)
         }
 
-        let result = PageLayoutEngine.layout(
+        let result = LayoutEngine.layout(
             layout,
             in: CGRect(x: 0, y: 0, width: 420, height: 800)
         ) { id, _ in
@@ -102,18 +102,18 @@ struct PageLayoutEngineTests {
     }
 
     @Test func conditionalBranchesOmitEmptyNodesWithoutAddingSpacing() {
-        @PageLayoutBuilder
-        func build(showMiddle: Bool) -> PageLayoutNode {
-            PageVStack(alignment: .leading, spacing: 12) {
-                PageLayoutNode.component("first")
+        @LayoutBuilder
+        func build(showMiddle: Bool) -> LayoutNode {
+            VStack(alignment: .leading, spacing: 12) {
+                LayoutNode.component("first")
                 if showMiddle {
-                    PageLayoutNode.component("middle")
+                    LayoutNode.component("middle")
                 }
-                PageLayoutNode.component("last")
+                LayoutNode.component("last")
             }
         }
 
-        let collapsed = PageLayoutEngine.layout(
+        let collapsed = LayoutEngine.layout(
             build(showMiddle: false),
             in: CGRect(x: 0, y: 0, width: 200, height: 200)
         ) { _, _ in CGSize(width: 100, height: 30) }
@@ -124,12 +124,12 @@ struct PageLayoutEngineTests {
     }
 
     @Test func layoutTreeRoundTripsThroughJSONIncludingInfinity() throws {
-        let original = PageZStack {
-            PageLayoutNode.component("stage").fill()
-            PageVStack(spacing: 8) {
-                PageLayoutNode.component("header")
-                PageSpacer(minLength: 10)
-                PageLayoutNode.component("widget")
+        let original = ZStack {
+            LayoutNode.component("stage").fill()
+            VStack(spacing: 8) {
+                LayoutNode.component("header")
+                Spacer(minLength: 10)
+                LayoutNode.component("widget")
                     .frame(width: 152, height: 46)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -138,19 +138,19 @@ struct PageLayoutEngineTests {
         }
 
         let data = try JSONEncoder().encode(original)
-        let decoded = try JSONDecoder().decode(PageLayoutNode.self, from: data)
+        let decoded = try JSONDecoder().decode(LayoutNode.self, from: data)
         #expect(decoded == original)
     }
 
     @Test func solverMeasuresEachLeafExactlyOnce() {
-        let layout = PageZStack {
-            PageVStack(spacing: 8) {
-                PageHStack(spacing: 6) {
-                    PageLayoutNode.component("a")
-                    PageLayoutNode.component("b")
+        let layout = ZStack {
+            VStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    LayoutNode.component("a")
+                    LayoutNode.component("b")
                 }
-                PageSpacer()
-                PageLayoutNode.component("c")
+                Spacer()
+                LayoutNode.component("c")
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -158,8 +158,8 @@ struct PageLayoutEngineTests {
             .safeArea()
         }
 
-        var counts: [PageComponentID: Int] = [:]
-        _ = PageLayoutEngine.layout(layout, in: CGRect(x: 0, y: 0, width: 320, height: 640)) { id, _ in
+        var counts: [ComponentID: Int] = [:]
+        _ = LayoutEngine.layout(layout, in: CGRect(x: 0, y: 0, width: 320, height: 640)) { id, _ in
             counts[id, default: 0] += 1
             return CGSize(width: 50, height: 30)
         }

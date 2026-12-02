@@ -1,5 +1,5 @@
 import Combine
-import PageComponentKit
+import StageKit
 
 enum RoomGift {
     case flower
@@ -18,7 +18,7 @@ enum RoomGift {
 }
 
 struct RoomGiftEvent {
-    let session: PageSessionID
+    let session: SessionID
     let gift: RoomGift
 }
 
@@ -28,15 +28,15 @@ protocol RoomGifting: AnyObject {
     func send(_ gift: RoomGift)
 }
 
-final class RoomGiftService: RoomGifting, PageService {
-    private var session: PageSessionID?
+final class RoomGiftService: RoomGifting, Service {
+    private var session: SessionID?
     private let subject = PassthroughSubject<RoomGiftEvent, Never>()
 
     var sentGifts: AnyPublisher<RoomGiftEvent, Never> {
         subject.eraseToAnyPublisher()
     }
 
-    func start(in session: PageSessionID) {
+    func start(in session: SessionID) {
         self.session = session
     }
 
@@ -50,8 +50,8 @@ final class RoomGiftService: RoomGifting, PageService {
     }
 }
 
-extension PageServices {
-    var roomGifting: PageServiceEntry<any RoomGifting> { service() }
+extension Services {
+    var roomGifting: ServiceEntry<any RoomGifting> { service() }
 
     func registerRoomGiftService() {
         roomGifting.register { RoomGiftService() }.scope(.shared)

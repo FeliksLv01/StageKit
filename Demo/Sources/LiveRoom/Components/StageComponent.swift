@@ -1,9 +1,9 @@
-import PageComponentKit
+import StageKit
 import UIKit
 
-@PageComponent
-final class StageComponent {
-    @PageInjected(\.roomPlayback) private var playbackService
+@Component("stage")
+final class RoomComponent {
+    @Injected(\.roomPlayback) private var playbackService
     private var resource: RoomPlaybackResource?
 
     private lazy var host = {
@@ -15,7 +15,11 @@ final class StageComponent {
         return view
     }()
 
-    func bind(_ context: PageContext<RoomState>) {
+    static func layoutContribution(for state: RoomState) -> LayoutContribution? {
+        LayoutContribution(in: .stage, node: node().fill())
+    }
+
+    func bind(_ context: Context<RoomState>) {
         update(context.state)
         context.state.playback.play()
     }

@@ -1,4 +1,4 @@
-import PageComponentKit
+import StageKit
 
 @MainActor
 protocol RoomChatSimulating: AnyObject {
@@ -6,8 +6,8 @@ protocol RoomChatSimulating: AnyObject {
     func stop()
 }
 
-final class RoomChatSimulation: RoomChatSimulating, PageService {
-    func start(in session: PageSessionID) {}
+final class RoomChatSimulation: RoomChatSimulating, Service {
+    func start(in session: SessionID) {}
 
     private var task: Task<Void, Never>?
 
@@ -79,8 +79,8 @@ final class RoomChatSimulation: RoomChatSimulating, PageService {
     }
 }
 
-extension PageServices {
-    var roomMessages: PageServiceEntry<any RoomChatSimulating> { service() }
+extension Services {
+    var roomMessages: ServiceEntry<any RoomChatSimulating> { service() }
 
     func registerRoomChatSimulation() {
         roomMessages.register { RoomChatSimulation() }.scope(.cached)

@@ -5,11 +5,11 @@ import SwiftSyntaxBuilder
 import SwiftSyntaxMacros
 
 @main
-struct PageComponentKitPlugin: CompilerPlugin {
-    let providingMacros: [Macro.Type] = [PageComponentMacro.self]
+struct StageKitPlugin: CompilerPlugin {
+    let providingMacros: [Macro.Type] = [ComponentMacro.self]
 }
 
-struct PageComponentMacro: MemberMacro, ExtensionMacro {
+struct ComponentMacro: MemberMacro, ExtensionMacro {
     static func expansion(
         of attribute: AttributeSyntax,
         attachedTo declaration: some DeclGroupSyntax,
@@ -18,7 +18,7 @@ struct PageComponentMacro: MemberMacro, ExtensionMacro {
         in context: some MacroExpansionContext
     ) throws -> [ExtensionDeclSyntax] {
         guard !protocols.isEmpty else { return [] }
-        return [try ExtensionDeclSyntax("extension \(type.trimmed): PageComponent {}")]
+        return [try ExtensionDeclSyntax("extension \(type.trimmed): StageKit.Component {}")]
     }
 
     static func expansion(
@@ -35,12 +35,12 @@ struct PageComponentMacro: MemberMacro, ExtensionMacro {
                   literal.segments.count == 1,
                   let segment = literal.segments.first?.as(StringSegmentSyntax.self),
                   !segment.content.text.isEmpty else {
-                throw MacroExpansionErrorMessage("@PageComponent expects a nonempty string literal for an explicit ID.")
+                throw MacroExpansionErrorMessage("@Component expects a nonempty string literal for an explicit ID.")
             }
             id = explicit
         } else {
             guard let component = declaration.as(ClassDeclSyntax.self) else {
-                throw MacroExpansionErrorMessage("@PageComponent requires a class.")
+                throw MacroExpansionErrorMessage("@Component requires a class.")
             }
             id = ExprSyntax(literal: defaultComponentID(for: component.name.text))
         }
@@ -53,35 +53,49 @@ struct PageComponentMacro: MemberMacro, ExtensionMacro {
         for member in declaration.memberBlock.members {
             guard let property = member.decl.as(VariableDeclSyntax.self),
                   let injection = property.attributes.compactMap({ $0.as(AttributeSyntax.self) }).first(where: {
-                      $0.attributeName.trimmedDescription.split(separator: ".").last == "PageInjected"
+                      let name = $0.attributeName.trimmedDescription
+                      return name == "Injected" || name == "StageKit.Injected"
                   }) else { continue }
             guard property.bindings.count == 1, let binding = property.bindings.first,
                   let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text else {
-                throw MacroExpansionErrorMessage("@PageInjected needs a single stored property.")
+                throw MacroExpansionErrorMessage("@Injected needs a single stored property.")
             }
-            if case let .argumentList(arguments) = injection.arguments, let path = arguments.first?.expression {
-                paths.append("PageServiceDependency(\(path.trimmedDescription))")
-            } else if let type = binding.typeAnnotation?.type.trimmedDescription {
-                types.append("(\(type)).self")
-            } else {
-                throw MacroExpansionErrorMessage("@PageInjected needs a service key path or an explicit property type.")
+            let isOptional = binding.typeAnnotation.map { isOptionalType($0.type) } ?? false
+            if !isOptional {
+                if case let .argumentList(arguments) = injection.arguments, let path = arguments.first?.expression {
+                    paths.append("StageKit.ServiceDependency(\(path.trimmedDescription))")
+                } else if let type = binding.typeAnnotation?.type.trimmedDescription {
+                    types.append("(\(type)).self")
+                } else {
+                    throw MacroExpansionErrorMessage("@Injected needs a service key path or an explicit property type.")
+                }
             }
             wrappers.append("_\(name)")
         }
         let inferred = "[" + types.joined(separator: ", ") + "]"
         let dependencies = types.isEmpty ? services.trimmedDescription : services.trimmedDescription + " + " + inferred
         var members: [DeclSyntax] = [
-            "\(raw: access)static let id = PageComponentID(\(id))",
+            "\(raw: access)static let id = StageKit.ComponentID(\(id))",
             "\(raw: access)static var requiredServices: [Any.Type] { \(raw: dependencies) }",
         ]
         if !paths.isEmpty {
-            members.append("\(raw: access)static var serviceDependencies: [PageServiceDependency] { [\(raw: paths.joined(separator: ", "))] }")
+            members.append("\(raw: access)static var serviceDependencies: [StageKit.ServiceDependency] { [\(raw: paths.joined(separator: ", "))] }")
         }
         if !wrappers.isEmpty {
-            members.append("\(raw: access)var pageInjections: [any PageInjection] { [\(raw: wrappers.joined(separator: ", "))] }")
+            members.append("\(raw: access)var serviceInjections: [any StageKit.ServiceInjection] { [\(raw: wrappers.joined(separator: ", "))] }")
         }
         return members
     }
+}
+
+private func isOptionalType(_ type: TypeSyntax) -> Bool {
+    if type.is(OptionalTypeSyntax.self) || type.is(ImplicitlyUnwrappedOptionalTypeSyntax.self) {
+        return true
+    }
+    if let identifier = type.as(IdentifierTypeSyntax.self), identifier.name.text == "Optional" {
+        return true
+    }
+    return false
 }
 
 private func defaultComponentID(for name: String) -> String {

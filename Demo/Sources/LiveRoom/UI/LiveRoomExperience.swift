@@ -1,11 +1,11 @@
 import Combine
-import PageComponentKit
+import StageKit
 import UIKit
 
 @MainActor
 final class LiveRoomExperience {
     private let store = RoomStore()
-    private let runtime: PageRuntime<LiveRoomDefinition>
+    private let runtime: StageRuntime<LiveRoomDefinition>
     private lazy var playback = RoomPlaybackResource()
     private var index = 0
     private var fullRoom: RoomViewController?
@@ -32,7 +32,7 @@ final class LiveRoomExperience {
 
     init() {
         do {
-            runtime = try PageRuntime(LiveRoomDefinition())
+            runtime = try StageRuntime(LiveRoomDefinition())
         } catch {
             preconditionFailure("Invalid live room definition: \(error)")
         }

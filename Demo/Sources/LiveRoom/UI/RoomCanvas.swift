@@ -1,8 +1,8 @@
-import PageComponentKit
+import StageKit
 import UIKit
 
 @MainActor
-final class RoomCanvas: PageCanvasView<LiveRoomDefinition> {
+final class RoomCanvas: StageCanvas<LiveRoomDefinition> {
     static func roomHost() -> RoomCanvas {
         RoomCanvas()
     }

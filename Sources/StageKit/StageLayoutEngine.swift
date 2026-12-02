@@ -3,11 +3,11 @@ import Foundation
 
 /// Proposed dimensions passed down from a parent layout node to its child.
 /// A `nil` dimension requests the child's ideal (intrinsic) size along that axis.
-public struct PageProposedSize: Equatable, Sendable {
+public struct ProposedSize: Equatable, Sendable {
     public var width: CGFloat?
     public var height: CGFloat?
 
-    public static let unspecified = PageProposedSize(width: nil, height: nil)
+    public static let unspecified = ProposedSize(width: nil, height: nil)
 
     public init(width: CGFloat? = nil, height: CGFloat? = nil) {
         self.width = width
@@ -20,82 +20,82 @@ public struct PageProposedSize: Equatable, Sendable {
     }
 }
 
-/// Host geometry metrics provided to `PageLayoutEngine`.
-public struct PageLayoutMetrics: Equatable, Sendable {
-    public var safeAreaInsets: PageEdgeInsets
+/// Host geometry metrics provided to `LayoutEngine`.
+public struct LayoutMetrics: Equatable, Sendable {
+    public var safeAreaInsets: LayoutInsets
     public var displayScale: CGFloat
 
-    public init(safeAreaInsets: PageEdgeInsets = .zero, displayScale: CGFloat = 1) {
+    public init(safeAreaInsets: LayoutInsets = .zero, displayScale: CGFloat = 1) {
         self.safeAreaInsets = safeAreaInsets
         self.displayScale = max(displayScale, 1)
     }
 }
 
 /// The resolved frame for a single component in canvas coordinates.
-public struct PageLayoutFrame: Equatable, Sendable {
-    public let id: PageComponentID
+public struct LayoutFrame: Equatable, Sendable {
+    public let id: ComponentID
     public let frame: CGRect
 
-    public init(id: PageComponentID, frame: CGRect) {
+    public init(id: ComponentID, frame: CGRect) {
         self.id = id
         self.frame = frame
     }
 }
 
-/// Output of `PageLayoutEngine.layout(...)`.
+/// Output of `LayoutEngine.layout(...)`.
 /// `frames` are ordered back-to-front (matching declaration z-order).
-public struct PageLayoutResult: Equatable, Sendable {
-    public let frames: [PageLayoutFrame]
+public struct LayoutResult: Equatable, Sendable {
+    public let frames: [LayoutFrame]
     public let contentSize: CGSize
 
-    public init(frames: [PageLayoutFrame], contentSize: CGSize) {
+    public init(frames: [LayoutFrame], contentSize: CGSize) {
         self.frames = frames
         self.contentSize = contentSize
     }
 
     /// Convenience lookup for a component's resolved frame.
-    public func frame(for id: PageComponentID) -> CGRect? {
+    public func frame(for id: ComponentID) -> CGRect? {
         frames.first(where: { $0.id == id })?.frame
     }
 }
 
-/// Pure-Swift O(N) two-pass layout solver (Measure -> Place) for `PageLayoutNode`.
+/// Pure-Swift O(N) two-pass layout solver (Measure -> Place) for `LayoutNode`.
 ///
 /// Pass 1 recursively measures each node once and caches every subtree's measured size.
 /// Pass 2 computes pixel-aligned `CGRect` frames from cached sizes without re-measuring.
-public enum PageLayoutEngine {
+public enum LayoutEngine {
     /// Solves `root` within `bounds` using the caller's leaf measurement closure.
     public static func layout(
-        _ root: PageLayoutNode,
+        _ root: LayoutNode,
         in bounds: CGRect,
-        metrics: PageLayoutMetrics = .init(),
-        measure: (PageComponentID, PageProposedSize) -> CGSize
-    ) -> PageLayoutResult {
-        let proposal = PageProposedSize(width: max(0, bounds.width), height: max(0, bounds.height))
+        metrics: LayoutMetrics = .init(),
+        measure: (ComponentID, ProposedSize) -> CGSize
+    ) -> LayoutResult {
+        let proposal = ProposedSize(width: max(0, bounds.width), height: max(0, bounds.height))
         let measured = measureNode(root, proposal: proposal, metrics: metrics, measure: measure)
-        var frames: [PageLayoutFrame] = []
+        var frames: [LayoutFrame] = []
         placeNode(
             measured,
             in: bounds,
             metrics: metrics,
             results: &frames
         )
-        return PageLayoutResult(frames: frames, contentSize: measured.size)
+        return LayoutResult(frames: frames, contentSize: measured.size)
     }
 
     // MARK: - Internal Measured Tree (Caches Pass 1 Sizes)
 
     private indirect enum MeasuredKind {
         case empty
-        case component(PageComponentID)
+        case component(ComponentID)
         case spacer
-        case vStack(alignment: PageHorizontalAlignment, spacing: CGFloat, children: [MeasuredNode])
-        case hStack(alignment: PageVerticalAlignment, spacing: CGFloat, children: [MeasuredNode])
-        case zStack(alignment: PageAlignment, children: [MeasuredNode])
-        case padded(PageEdgeInsets, MeasuredNode)
-        case framed(PageAlignment, fillWidth: Bool, fillHeight: Bool, MeasuredNode)
+        case vStack(alignment: HorizontalAlignment, spacing: CGFloat, children: [MeasuredNode])
+        case hStack(alignment: VerticalAlignment, spacing: CGFloat, children: [MeasuredNode])
+        case zStack(alignment: LayoutAlignment, children: [MeasuredNode])
+        case padded(LayoutInsets, MeasuredNode)
+        case framed(LayoutAlignment, fillWidth: Bool, fillHeight: Bool, MeasuredNode)
         case offset(CGFloat, CGFloat, MeasuredNode)
-        case safeArea(PageEdgeInsets, MeasuredNode)
+        case safeArea(LayoutInsets, MeasuredNode)
         case passthrough(MeasuredNode)
     }
 
@@ -107,13 +107,13 @@ public enum PageLayoutEngine {
     // MARK: - Pass 1: Measure
 
     private static func measureNode(
-        _ node: PageLayoutNode,
-        proposal: PageProposedSize,
-        metrics: PageLayoutMetrics,
-        measure: (PageComponentID, PageProposedSize) -> CGSize
+        _ node: LayoutNode,
+        proposal: ProposedSize,
+        metrics: LayoutMetrics,
+        measure: (ComponentID, ProposedSize) -> CGSize
     ) -> MeasuredNode {
         switch node {
-        case .empty:
+        case .empty, .anchor:
             return MeasuredNode(size: .zero, kind: .empty)
 
         case let .component(id):
@@ -138,7 +138,7 @@ public enum PageLayoutEngine {
             return measureZStack(alignment: alignment, children: children, proposal: proposal, metrics: metrics, measure: measure)
 
         case let .padded(insets, child):
-            let innerProposal = PageProposedSize(
+            let innerProposal = ProposedSize(
                 width: proposal.width.map { max(0, $0 - insets.horizontalTotal) },
                 height: proposal.height.map { max(0, $0 - insets.verticalTotal) }
             )
@@ -157,13 +157,13 @@ public enum PageLayoutEngine {
             return MeasuredNode(size: measuredChild.size, kind: .offset(x, y, measuredChild))
 
         case let .safeArea(edges, child):
-            let insets = PageEdgeInsets(
+            let insets = LayoutInsets(
                 top: edges.contains(.top) ? metrics.safeAreaInsets.top : 0,
                 leading: edges.contains(.leading) ? metrics.safeAreaInsets.leading : 0,
                 bottom: edges.contains(.bottom) ? metrics.safeAreaInsets.bottom : 0,
                 trailing: edges.contains(.trailing) ? metrics.safeAreaInsets.trailing : 0
             )
-            let innerProposal = PageProposedSize(
+            let innerProposal = ProposedSize(
                 width: proposal.width.map { max(0, $0 - insets.horizontalTotal) },
                 height: proposal.height.map { max(0, $0 - insets.verticalTotal) }
             )
@@ -181,12 +181,12 @@ public enum PageLayoutEngine {
     }
 
     private static func measureVStack(
-        alignment: PageHorizontalAlignment,
+        alignment: HorizontalAlignment,
         spacing: CGFloat,
-        children: [PageLayoutNode],
-        proposal: PageProposedSize,
-        metrics: PageLayoutMetrics,
-        measure: (PageComponentID, PageProposedSize) -> CGSize
+        children: [LayoutNode],
+        proposal: ProposedSize,
+        metrics: LayoutMetrics,
+        measure: (ComponentID, ProposedSize) -> CGSize
     ) -> MeasuredNode {
         guard !children.isEmpty else {
             return MeasuredNode(size: .zero, kind: .vStack(alignment: alignment, spacing: spacing, children: []))
@@ -216,7 +216,7 @@ public enum PageLayoutEngine {
             let child = children[index]
             let node = measureNode(
                 child,
-                proposal: PageProposedSize(width: childWidthProposal, height: nil),
+                proposal: ProposedSize(width: childWidthProposal, height: nil),
                 metrics: metrics,
                 measure: measure
             )
@@ -239,7 +239,7 @@ public enum PageLayoutEngine {
                 } else {
                     node = measureNode(
                         child,
-                        proposal: PageProposedSize(width: childWidthProposal, height: share),
+                        proposal: ProposedSize(width: childWidthProposal, height: share),
                         metrics: metrics,
                         measure: measure
                     )
@@ -262,12 +262,12 @@ public enum PageLayoutEngine {
     }
 
     private static func measureHStack(
-        alignment: PageVerticalAlignment,
+        alignment: VerticalAlignment,
         spacing: CGFloat,
-        children: [PageLayoutNode],
-        proposal: PageProposedSize,
-        metrics: PageLayoutMetrics,
-        measure: (PageComponentID, PageProposedSize) -> CGSize
+        children: [LayoutNode],
+        proposal: ProposedSize,
+        metrics: LayoutMetrics,
+        measure: (ComponentID, ProposedSize) -> CGSize
     ) -> MeasuredNode {
         guard !children.isEmpty else {
             return MeasuredNode(size: .zero, kind: .hStack(alignment: alignment, spacing: spacing, children: []))
@@ -296,7 +296,7 @@ public enum PageLayoutEngine {
             let child = children[index]
             let node = measureNode(
                 child,
-                proposal: PageProposedSize(width: nil, height: childHeightProposal),
+                proposal: ProposedSize(width: nil, height: childHeightProposal),
                 metrics: metrics,
                 measure: measure
             )
@@ -319,7 +319,7 @@ public enum PageLayoutEngine {
                 } else {
                     node = measureNode(
                         child,
-                        proposal: PageProposedSize(width: share, height: childHeightProposal),
+                        proposal: ProposedSize(width: share, height: childHeightProposal),
                         metrics: metrics,
                         measure: measure
                     )
@@ -342,11 +342,11 @@ public enum PageLayoutEngine {
     }
 
     private static func measureZStack(
-        alignment: PageAlignment,
-        children: [PageLayoutNode],
-        proposal: PageProposedSize,
-        metrics: PageLayoutMetrics,
-        measure: (PageComponentID, PageProposedSize) -> CGSize
+        alignment: LayoutAlignment,
+        children: [LayoutNode],
+        proposal: ProposedSize,
+        metrics: LayoutMetrics,
+        measure: (ComponentID, ProposedSize) -> CGSize
     ) -> MeasuredNode {
         guard !children.isEmpty else {
             return MeasuredNode(size: .zero, kind: .zStack(alignment: alignment, children: []))
@@ -362,11 +362,11 @@ public enum PageLayoutEngine {
     }
 
     private static func measureFramed(
-        spec: PageFrameSpec,
-        child: PageLayoutNode,
-        proposal: PageProposedSize,
-        metrics: PageLayoutMetrics,
-        measure: (PageComponentID, PageProposedSize) -> CGSize
+        spec: FrameSpec,
+        child: LayoutNode,
+        proposal: ProposedSize,
+        metrics: LayoutMetrics,
+        measure: (ComponentID, ProposedSize) -> CGSize
     ) -> MeasuredNode {
         var targetWidth: CGFloat? = spec.width
         var targetHeight: CGFloat? = spec.height
@@ -410,7 +410,7 @@ public enum PageLayoutEngine {
 
         let measuredChild = measureNode(
             child,
-            proposal: PageProposedSize(width: childWidthProposal, height: childHeightProposal),
+            proposal: ProposedSize(width: childWidthProposal, height: childHeightProposal),
             metrics: metrics,
             measure: measure
         )
@@ -456,8 +456,8 @@ public enum PageLayoutEngine {
     private static func placeNode(
         _ node: MeasuredNode,
         in rect: CGRect,
-        metrics: PageLayoutMetrics,
-        results: inout [PageLayoutFrame]
+        metrics: LayoutMetrics,
+        results: inout [LayoutFrame]
     ) {
         switch node.kind {
         case .empty, .spacer:
@@ -465,7 +465,7 @@ public enum PageLayoutEngine {
 
         case let .component(id):
             let aligned = pixelAlign(rect, scale: metrics.displayScale)
-            results.append(PageLayoutFrame(id: id, frame: aligned))
+            results.append(LayoutFrame(id: id, frame: aligned))
 
         case let .vStack(alignment, spacing, children):
             var y = rect.minY
@@ -529,7 +529,7 @@ public enum PageLayoutEngine {
 
     // MARK: - Helpers
 
-    private static func alignedRect(size: CGSize, in container: CGRect, alignment: PageAlignment) -> CGRect {
+    private static func alignedRect(size: CGSize, in container: CGRect, alignment: LayoutAlignment) -> CGRect {
         let x: CGFloat = switch alignment {
         case .topLeading, .leading, .bottomLeading:
             container.minX
@@ -565,7 +565,7 @@ public enum PageLayoutEngine {
         return CGRect(x: x, y: y, width: w, height: h)
     }
 
-    private static func isFlexibleVertically(_ node: PageLayoutNode) -> Bool {
+    private static func isFlexibleVertically(_ node: LayoutNode) -> Bool {
         switch unwrapPriority(node) {
         case .spacer:
             return true
@@ -582,7 +582,7 @@ public enum PageLayoutEngine {
         }
     }
 
-    private static func isFlexibleHorizontally(_ node: PageLayoutNode) -> Bool {
+    private static func isFlexibleHorizontally(_ node: LayoutNode) -> Bool {
         switch unwrapPriority(node) {
         case .spacer:
             return true
@@ -599,12 +599,12 @@ public enum PageLayoutEngine {
         }
     }
 
-    private static func layoutPriority(of node: PageLayoutNode) -> Double {
+    private static func layoutPriority(of node: LayoutNode) -> Double {
         if case let .priority(value, _) = node { return value }
         return 0
     }
 
-    private static func unwrapPriority(_ node: PageLayoutNode) -> PageLayoutNode {
+    private static func unwrapPriority(_ node: LayoutNode) -> LayoutNode {
         if case let .priority(_, child) = node { return unwrapPriority(child) }
         return node
     }

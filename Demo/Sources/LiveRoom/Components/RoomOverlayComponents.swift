@@ -1,10 +1,20 @@
 import Combine
-import PageComponentKit
+import StageKit
 import UIKit
 
-@PageComponent("room-event")
+@Component("room-event")
 final class RoomEventWidgetComponent {
     private lazy var view = RoomEventWidgetView()
+
+    static func layoutContribution(for state: RoomState) -> LayoutContribution? {
+        guard state.mode == .full else { return nil }
+        return LayoutContribution(
+            in: .trailingOverlay,
+            node: node()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                .offset(x: -14, y: -24)
+        )
+    }
 
     func update(_ state: RoomState) {
         view.update(state.room.kind)
@@ -55,13 +65,21 @@ final class RoomEventWidgetView: UIButton {
     }
 }
 
-@PageComponent
+@Component
 final class GiftEffectComponent {
-    @PageInjected(\.roomGifting) private var gifts
+    @Injected(\.roomGifting) private var gifts
     private lazy var view = PackedAlphaGiftView()
     private var giftSubscription: AnyCancellable?
 
-    func bind(_ context: PageContext<RoomState>) {
+    static func layoutContribution(for state: RoomState) -> LayoutContribution? {
+        guard state.mode == .full else { return nil }
+        return LayoutContribution(
+            in: .giftOverlay,
+            node: node().frame(relativeWidth: 0.88, maxWidth: 354, aspectRatio: 1)
+        )
+    }
+
+    func bind(_ context: Context<RoomState>) {
         giftSubscription = gifts.sentGifts.sink { [weak self] event in
             guard let self,
                   let url = Bundle.main.url(forResource: event.gift.effectResource, withExtension: "mp4") else { return }

@@ -1,25 +1,25 @@
 #if canImport(UIKit)
 import UIKit
 
-public extension PageComponentRegistry where Content == UIView {
+public extension ComponentRegistry where Content == UIView {
     @_disfavoredOverload
-    func register<Component: PageComponent>(_ type: Component.Type)
-    where Component.State == State, Component.Content: UIView {
+    func register<C: Component>(_ type: C.Type)
+    where C.State == State, C.Content: UIView {
         registrations.append(.init(type, content: { $0 }))
     }
 }
 
-/// Optional fast-path measurement protocol for component views hosted inside `PageCanvasView`.
-/// Conform to this protocol when a view wants exact control over how it responds to a `PageProposedSize`.
+/// Optional fast-path measurement protocol for component views hosted inside `StageCanvas`.
+/// Conform to this protocol when a view wants exact control over how it responds to a `ProposedSize`.
 @MainActor
-public protocol PageSizeFitting: AnyObject {
-    func pageSizeThatFits(_ proposal: PageProposedSize) -> CGSize
+public protocol SizeFitting: AnyObject {
+    func sizeThatFits(_ proposal: ProposedSize) -> CGSize
 }
 
-/// A flat UIKit canvas view that mounts `PageRuntime` components directly as subviews
-/// and lays them out with `PageLayoutEngine` in O(N) time without `UIStackView` or global Auto Layout.
+/// A flat UIKit canvas view that mounts `StageRuntime` components directly as subviews
+/// and lays them out with `LayoutEngine` in O(N) time without `UIStackView` or global Auto Layout.
 @MainActor
-open class PageCanvasView<Definition: PageDefinition>: UIView where Definition.Content == UIView {
+open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UIView {
     private enum AppearanceState {
         case disappeared, appearing, appeared, disappearing
     }
@@ -33,11 +33,11 @@ open class PageCanvasView<Definition: PageDefinition>: UIView where Definition.C
         }
     }
 
-    private var mounted: [PageComponentID: MountedViewEntry] = [:]
-    private var mountedOrder: [PageComponentID] = []
-    private var mountActions: [PageComponentID: (PageRuntime<Definition>) -> Void] = [:]
-    private var externalContainers: [PageComponentID: WeakViewBox] = [:]
-    private weak var runtime: PageRuntime<Definition>?
+    private var mounted: [ComponentID: MountedViewEntry] = [:]
+    private var mountedOrder: [ComponentID] = []
+    private var mountActions: [ComponentID: (StageRuntime<Definition>) -> Void] = [:]
+    private var externalContainers: [ComponentID: WeakViewBox] = [:]
+    private weak var runtime: StageRuntime<Definition>?
     private var appearance: AppearanceState = .disappeared
 
     public override init(frame: CGRect) {
@@ -58,7 +58,7 @@ open class PageCanvasView<Definition: PageDefinition>: UIView where Definition.C
 
     /// Attaches this canvas to `runtime`. Subsequent `runtime.apply` and `runtime.close` calls
     /// automatically mount, reorder, lay out, and unmount component views.
-    public func attach(to runtime: PageRuntime<Definition>) {
+    public func attach(to runtime: StageRuntime<Definition>) {
         if self.runtime !== runtime {
             self.runtime?.detachHost(owner: self)
             self.runtime = runtime
@@ -89,7 +89,7 @@ open class PageCanvasView<Definition: PageDefinition>: UIView where Definition.C
 
     /// Registers a callback invoked whenever `component`'s view is mounted into this canvas
     /// (including when transferred back from another canvas).
-    public func onMount<C: PageComponent>(_ component: C.Type, perform: @escaping (C.Content) -> Void)
+    public func onMount<C: Component>(_ component: C.Type, perform: @escaping (C.Content) -> Void)
     where C.State == Definition.State {
         mountActions[component.id] = { runtime in
             if let view = runtime.view(for: component) { perform(view) }
@@ -98,19 +98,19 @@ open class PageCanvasView<Definition: PageDefinition>: UIView where Definition.C
 
     /// Mounts a component into an external container (such as a React Native placeholder view)
     /// instead of placing it directly on this canvas, while preserving lifecycle and reuse.
-    public func registerExternalContainer(_ container: UIView, for id: PageComponentID) {
+    public func registerExternalContainer(_ container: UIView, for id: ComponentID) {
         externalContainers[id] = WeakViewBox(container)
         sync()
     }
 
     /// Typed convenience overload for `registerExternalContainer(_:for:)`.
-    public func registerExternalContainer<C: PageComponent>(_ container: UIView, for component: C.Type)
+    public func registerExternalContainer<C: Component>(_ container: UIView, for component: C.Type)
     where C.State == Definition.State {
         registerExternalContainer(container, for: component.id)
     }
 
     /// Removes an external container mapping and returns the component to canvas layout if active.
-    public func unregisterExternalContainer(for id: PageComponentID) {
+    public func unregisterExternalContainer(for id: ComponentID) {
         guard externalContainers.removeValue(forKey: id) != nil else { return }
         sync()
     }
@@ -151,6 +151,11 @@ open class PageCanvasView<Definition: PageDefinition>: UIView where Definition.C
         }
     }
 
+    /// Forwards infinite-feed visibility updates (`offScreen`, `onScreen`, `willCenter`, `centered`) to the attached runtime.
+    public func setVisibility(_ visibility: Visibility) {
+        runtime?.setVisibility(visibility)
+    }
+
     open override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
         if !usesLayoutMarginsAsSafeArea {
@@ -171,8 +176,8 @@ open class PageCanvasView<Definition: PageDefinition>: UIView where Definition.C
 
         let insets = usesLayoutMarginsAsSafeArea ? layoutMargins : safeAreaInsets
         let scale = window?.screen.scale ?? traitCollection.displayScale
-        let metrics = PageLayoutMetrics(
-            safeAreaInsets: PageEdgeInsets(
+        let metrics = LayoutMetrics(
+            safeAreaInsets: LayoutInsets(
                 top: insets.top,
                 leading: insets.left,
                 bottom: insets.bottom,
@@ -181,7 +186,7 @@ open class PageCanvasView<Definition: PageDefinition>: UIView where Definition.C
             displayScale: scale > 0 ? scale : 1
         )
 
-        let result = PageLayoutEngine.layout(
+        let result = LayoutEngine.layout(
             runtime.layout,
             in: bounds,
             metrics: metrics
@@ -215,7 +220,7 @@ open class PageCanvasView<Definition: PageDefinition>: UIView where Definition.C
             detachComponent(id, notifyLifecycle: true)
         }
 
-        var newlyMounted: [PageComponentID] = []
+        var newlyMounted: [ComponentID] = []
         var canvasViewsInOrder: [UIView] = []
 
         for id in ids {
@@ -224,7 +229,7 @@ open class PageCanvasView<Definition: PageDefinition>: UIView where Definition.C
             }
 
             let externalContainer = externalContainers[id]?.view
-            let alreadyInHost = mounted[id]?.view === view && PageViewMountRegistry.shared.owner(of: view) === self
+            let alreadyInHost = mounted[id]?.view === view && StageViewMountRegistry.shared.owner(of: view) === self
 
             if alreadyInHost, let existing = mounted[id], existing.externalContainer === externalContainer, existing.isIntact {
                 if externalContainer == nil {
@@ -236,7 +241,7 @@ open class PageCanvasView<Definition: PageDefinition>: UIView where Definition.C
             if mounted[id] != nil {
                 detachComponent(id, notifyLifecycle: false)
             }
-            PageViewMountRegistry.shared.detach(view)
+            StageViewMountRegistry.shared.detach(view)
 
             if !alreadyInHost {
                 runtime.notifyWillMount(id)
@@ -247,7 +252,7 @@ open class PageCanvasView<Definition: PageDefinition>: UIView where Definition.C
             if !mountedOrder.contains(id) {
                 mountedOrder.append(id)
             }
-            PageViewMountRegistry.shared.register(view, owner: self) { [weak self] in
+            StageViewMountRegistry.shared.register(view, owner: self) { [weak self] in
                 self?.detachComponent(id, notifyLifecycle: false)
             }
 
@@ -330,7 +335,7 @@ open class PageCanvasView<Definition: PageDefinition>: UIView where Definition.C
         }
     }
 
-    private func detachComponent(_ id: PageComponentID, notifyLifecycle: Bool) {
+    private func detachComponent(_ id: ComponentID, notifyLifecycle: Bool) {
         guard let entry = mounted.removeValue(forKey: id) else { return }
         mountedOrder.removeAll { $0 == id }
 
@@ -343,7 +348,7 @@ open class PageCanvasView<Definition: PageDefinition>: UIView where Definition.C
         }
 
         if let view = entry.view {
-            PageViewMountRegistry.shared.unregister(view, ifOwnedBy: self)
+            StageViewMountRegistry.shared.unregister(view, ifOwnedBy: self)
         }
         entry.cleanup()
 
@@ -354,9 +359,9 @@ open class PageCanvasView<Definition: PageDefinition>: UIView where Definition.C
 
     // MARK: - Leaf View Measurement
 
-    static func measureView(_ view: UIView, proposal: PageProposedSize) -> CGSize {
-        if let fitting = view as? any PageSizeFitting {
-            return fitting.pageSizeThatFits(proposal)
+    static func measureView(_ view: UIView, proposal: ProposedSize) -> CGSize {
+        if let fitting = view as? any SizeFitting {
+            return fitting.sizeThatFits(proposal)
         }
 
         if usesAutoLayoutInternally(view) {
@@ -395,13 +400,13 @@ open class PageCanvasView<Definition: PageDefinition>: UIView where Definition.C
     }
 }
 
-/// A `UIViewController` that hosts a `PageCanvasView` as its root view and automatically
+/// A `UIViewController` that hosts a `StageCanvas` as its root view and automatically
 /// forwards all appearance lifecycle events to mounted components with zero boilerplate.
 @MainActor
-open class PageHostingViewController<Definition: PageDefinition>: UIViewController where Definition.Content == UIView {
-    public let canvas = PageCanvasView<Definition>()
+open class StageViewController<Definition: Stage>: UIViewController where Definition.Content == UIView {
+    public let canvas = StageCanvas<Definition>()
 
-    public init(runtime: PageRuntime<Definition>? = nil) {
+    public init(runtime: StageRuntime<Definition>? = nil) {
         super.init(nibName: nil, bundle: nil)
         if let runtime {
             canvas.attach(to: runtime)
@@ -418,12 +423,12 @@ open class PageHostingViewController<Definition: PageDefinition>: UIViewControll
     }
 
     /// Attaches the underlying canvas to `runtime`.
-    public func attach(to runtime: PageRuntime<Definition>) {
+    public func attach(to runtime: StageRuntime<Definition>) {
         canvas.attach(to: runtime)
     }
 
     /// Registers a mount callback on the underlying canvas.
-    public func onMount<C: PageComponent>(_ component: C.Type, perform: @escaping (C.Content) -> Void)
+    public func onMount<C: Component>(_ component: C.Type, perform: @escaping (C.Content) -> Void)
     where C.State == Definition.State {
         canvas.onMount(component, perform: perform)
     }
@@ -480,7 +485,7 @@ private struct MountedViewEntry {
 }
 
 @MainActor
-private final class PageViewMountRegistry {
+private final class StageViewMountRegistry {
     final class Token {
         weak var owner: AnyObject?
         let detach: () -> Void
@@ -491,7 +496,7 @@ private final class PageViewMountRegistry {
         }
     }
 
-    static let shared = PageViewMountRegistry()
+    static let shared = StageViewMountRegistry()
     private let table = NSMapTable<UIView, Token>.weakToStrongObjects()
 
     func owner(of view: UIView) -> AnyObject? {

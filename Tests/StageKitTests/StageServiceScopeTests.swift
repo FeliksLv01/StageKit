@@ -1,17 +1,17 @@
-import PageComponentKit
+import StageKit
 import Testing
 
 @MainActor
 private protocol Counting: AnyObject {
-    var starts: [PageSessionID] { get }
+    var starts: [SessionID] { get }
     var stops: Int { get }
 }
 
-private final class Counter: Counting, PageService {
-    var starts: [PageSessionID] = []
+private final class Counter: Counting, Service {
+    var starts: [SessionID] = []
     var stops = 0
 
-    func start(in session: PageSessionID) { starts.append(session) }
+    func start(in session: SessionID) { starts.append(session) }
     func stop() { stops += 1 }
 }
 
@@ -23,33 +23,33 @@ private final class ProbeView {
 
 private enum Selection { case first, second, both, empty, namedPair, secondary }
 
-private extension PageServices {
-    var primaryCounter: PageServiceEntry<any Counting> { service() }
-    var secondaryCounter: PageServiceEntry<any Counting> { service() }
+private extension Services {
+    var primaryCounter: ServiceEntry<any Counting> { service() }
+    var secondaryCounter: ServiceEntry<any Counting> { service() }
 }
 
 @MainActor
-@PageComponent
+@Component
 private final class IMCounterComponent {
     typealias State = Selection
-    @PageInjected(\.primaryCounter) private var counter
+    @Injected(\.primaryCounter) private var counter
     func makeView() -> ProbeView { ProbeView { self.counter } }
 }
 
 @MainActor
-@PageComponent("second")
+@Component("second")
 private final class Second {
     typealias State = Selection
-    @PageInjected private var counter: any Counting
+    @Injected private var counter: any Counting
     func makeView() -> ProbeView { ProbeView { self.counter } }
 }
 
 @MainActor
-@PageComponent("alternative-counter")
+@Component("alternative-counter")
 private final class Secondary {
-    @PageInjected(\.secondaryCounter) private var counter
+    @Injected(\.secondaryCounter) private var counter
 
-    func bind(_ context: PageContext<Selection>) {
+    func bind(_ context: Context<Selection>) {
         #expect(context.service(\.secondaryCounter) === counter)
         #expect(context.service(\.primaryCounter) == nil)
     }
@@ -58,11 +58,11 @@ private final class Secondary {
 }
 
 @MainActor
-private struct ScopePage: PageDefinition {
+private struct ScopePage: Stage {
     typealias State = Selection
     typealias Content = ProbeView
 
-    var scope: PageServiceScope
+    var scope: ServiceScope
     var duplicate = false
     var includeSecondary = false
     var make: () -> Counter = Counter.init
@@ -73,7 +73,7 @@ private struct ScopePage: PageDefinition {
         registry.register(Secondary.self)
     }
 
-    func autoRegister(in services: PageServices) {
+    func autoRegister(in services: Services) {
         let counter = services.primaryCounter
         counter.register { make() }.scope(scope)
         if includeSecondary {
@@ -82,29 +82,29 @@ private struct ScopePage: PageDefinition {
         if duplicate { counter.register { make() } }
     }
 
-    static func layout(for state: Selection) -> PageLayoutNode {
+    static func layout(for state: Selection) -> LayoutNode {
         switch state {
         case .first: IMCounterComponent.node()
         case .second: Second.node()
-        case .both: PageVStack { IMCounterComponent.node(); Second.node() }
+        case .both: VStack { IMCounterComponent.node(); Second.node() }
         case .empty: .empty
-        case .namedPair: PageVStack { IMCounterComponent.node(); Secondary.node() }
+        case .namedPair: VStack { IMCounterComponent.node(); Secondary.node() }
         case .secondary: Secondary.node()
         }
     }
 }
 
 @MainActor
-struct PageServiceScopeTests {
+struct ServiceScopeTests {
     @Test func componentIDsSupportInferredAndExplicitNames() {
         #expect(IMCounterComponent.id.rawValue == "im-counter")
         #expect(Secondary.id.rawValue == "alternative-counter")
     }
 
     @Test func unusedDependenciesStayLazy() throws {
-        for scope in [PageServiceScope.unique, .shared, .cached] {
+        for scope in [ServiceScope.unique, .shared, .cached] {
             var creations = 0
-            let runtime = try PageRuntime(ScopePage(scope: scope) {
+            let runtime = try StageRuntime(ScopePage(scope: scope) {
                 creations += 1
                 return Counter()
             })
@@ -116,7 +116,7 @@ struct PageServiceScopeTests {
     }
 
     @Test func uniqueBelongsToItsInjectionForOneBinding() throws {
-        let runtime = try PageRuntime(ScopePage(scope: .unique))
+        let runtime = try StageRuntime(ScopePage(scope: .unique))
         try runtime.apply(.both, session: "a")
         let firstView = try #require(runtime.view(for: IMCounterComponent.id))
         let first = firstView.read()
@@ -136,7 +136,7 @@ struct PageServiceScopeTests {
     }
 
     @Test func sharedTransfersBetweenLayoutsUntilLastConsumerLeaves() throws {
-        let runtime = try PageRuntime(ScopePage(scope: .shared))
+        let runtime = try StageRuntime(ScopePage(scope: .shared))
         try runtime.apply(.first, session: "a")
         let first = try #require(runtime.view(for: IMCounterComponent.id)).read()
         try runtime.apply(.second, session: "a")
@@ -152,8 +152,8 @@ struct PageServiceScopeTests {
     }
 
     @Test func cachedSurvivesLayoutGapsAndIsIsolatedPerRuntimeAndSession() throws {
-        let runtime = try PageRuntime(ScopePage(scope: .cached))
-        let adjacent = try PageRuntime(ScopePage(scope: .cached))
+        let runtime = try StageRuntime(ScopePage(scope: .cached))
+        let adjacent = try StageRuntime(ScopePage(scope: .cached))
         try runtime.apply(.first, session: "a")
         let first = try #require(runtime.view(for: IMCounterComponent.id)).read()
         try runtime.apply(.empty, session: "a")
@@ -171,7 +171,7 @@ struct PageServiceScopeTests {
     }
 
     @Test func keyPathsDistinguishTwoEntriesWithTheSameProtocol() throws {
-        let runtime = try PageRuntime(ScopePage(scope: .shared, includeSecondary: true))
+        let runtime = try StageRuntime(ScopePage(scope: .shared, includeSecondary: true))
         try runtime.apply(.namedPair, session: "a")
         let first = try #require(runtime.view(for: IMCounterComponent.id)).read()
         let other = try #require(runtime.view(for: Secondary.id)).read()
@@ -180,7 +180,7 @@ struct PageServiceScopeTests {
         #expect(runtime.service(\.secondaryCounter) === other)
         #expect(runtime.service((any Counting).self) == nil)
 
-        #expect(throws: PageConfigurationError.ambiguousService(component: Second.id, service: "Counting")) {
+        #expect(throws: StageError.ambiguousService(component: Second.id, service: "Counting")) {
             try runtime.apply(.second, session: "b")
         }
         #expect(runtime.session == "a")
@@ -191,9 +191,9 @@ struct PageServiceScopeTests {
     }
 
     @Test func missingKeyPathDoesNotFallBackToSameProtocol() throws {
-        let runtime = try PageRuntime(ScopePage(scope: .shared))
+        let runtime = try StageRuntime(ScopePage(scope: .shared))
         try runtime.apply(.first, session: "a")
-        #expect(throws: PageConfigurationError.missingService(component: Secondary.id, service: "secondaryCounter")) {
+        #expect(throws: StageError.missingService(component: Secondary.id, service: "secondaryCounter")) {
             try runtime.apply(.secondary, session: "b")
         }
         #expect(runtime.session == "a")
@@ -201,8 +201,8 @@ struct PageServiceScopeTests {
     }
 
     @Test func duplicateProtocolRegistrationFails() {
-        #expect(throws: PageConfigurationError.duplicateService("primaryCounter")) {
-            try PageRuntime(ScopePage(scope: .unique, duplicate: true))
+        #expect(throws: StageError.duplicateService("primaryCounter")) {
+            try StageRuntime(ScopePage(scope: .unique, duplicate: true))
         }
     }
 }

@@ -1,9 +1,13 @@
-import PageComponentKit
+import StageKit
 import UIKit
 
-@PageComponent
+@Component
 final class HeaderComponent {
     private lazy var view = RoomHeaderView()
+
+    static func layoutContribution(for state: RoomState) -> LayoutContribution? {
+        LayoutContribution(in: .topBar, order: 0, node: node())
+    }
 
     func update(_ state: RoomState) {
         view.update(room: state.room, mode: state.mode)
@@ -12,10 +16,14 @@ final class HeaderComponent {
     func makeView() -> RoomHeaderView { view }
 }
 
-@PageComponent("messages")
+@Component("messages")
 final class MessageComponent {
-    private var renderedRoom: PageSessionID?
+    private var renderedRoom: SessionID?
     private lazy var view = RoomChatFeedView()
+
+    static func layoutContribution(for state: RoomState) -> LayoutContribution? {
+        LayoutContribution(in: .bottomBar, order: 1, node: node())
+    }
 
     func update(_ state: RoomState) {
         let compact = state.mode == .preview
@@ -28,7 +36,7 @@ final class MessageComponent {
     func makeView() -> RoomChatFeedView { view }
 }
 
-@PageComponent
+@Component
 final class MicComponent {
     private lazy var label = {
         let label = RoomStyle.label(size: 13, weight: .semibold)
@@ -40,6 +48,20 @@ final class MicComponent {
         label.accessibilityIdentifier = "room.mic"
         return label
     }()
+
+    static func layoutContribution(for state: RoomState) -> LayoutContribution? {
+        guard state.mode == .full else { return nil }
+        switch state.room.kind {
+        case .party:
+            return LayoutContribution(in: .topBar, order: 1, node: node())
+        case .voice:
+            return LayoutContribution(in: .bottomBar, order: 0, node: node())
+        case .video where state.activity.linked:
+            return LayoutContribution(in: .bottomBar, order: 0, node: node())
+        case .video:
+            return nil
+        }
+    }
 
     func update(_ state: RoomState) {
         switch (state.room.kind, state.activity.linked) {

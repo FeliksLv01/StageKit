@@ -1,5 +1,5 @@
 #if canImport(UIKit)
-import PageComponentKit
+import StageKit
 import Testing
 import UIKit
 
@@ -14,7 +14,7 @@ private enum LifecycleLog {
     static var events: [String] = []
 }
 
-@PageComponent
+@Component
 @MainActor
 private final class Title {
     typealias State = HostState
@@ -28,7 +28,7 @@ private final class Title {
         return label
     }()
 
-    func bind(_ context: PageContext<HostState>) { LifecycleLog.events.append("title.bind") }
+    func bind(_ context: Context<HostState>) { LifecycleLog.events.append("title.bind") }
     func unbind() { LifecycleLog.events.append("title.unbind") }
     func willMount() { LifecycleLog.events.append("title.willMount") }
     func didMount() { LifecycleLog.events.append("title.didMount") }
@@ -42,7 +42,7 @@ private final class Title {
     func makeView() -> UILabel { label }
 }
 
-@PageComponent
+@Component
 @MainActor
 private final class Action {
     typealias State = HostState
@@ -58,7 +58,7 @@ private final class Action {
 }
 
 @MainActor
-private struct HostPage: PageDefinition {
+private struct HostPage: Stage {
     typealias Content = UIView
     typealias State = HostState
 
@@ -67,10 +67,10 @@ private struct HostPage: PageDefinition {
         registry.register(Action.self)
     }
 
-    @PageLayoutBuilder
-    static func layout(for state: HostState) -> PageLayoutNode {
+    @LayoutBuilder
+    static func layout(for state: HostState) -> LayoutNode {
         if state.visible {
-            PageVStack(alignment: state.trailing ? .trailing : .leading, spacing: 6) {
+            VStack(alignment: state.trailing ? .trailing : .leading, spacing: 6) {
                 if state.reverse { Action.node() }
                 Title.node()
                 if !state.reverse { Action.node() }
@@ -82,11 +82,11 @@ private struct HostPage: PageDefinition {
 
 @Suite(.serialized)
 @MainActor
-struct PageLayoutHostTests {
+struct StageCanvasTests {
     @Test func canvasKeepsFlatHierarchyAndDrivesLifecycleAutomatically() throws {
         LifecycleLog.events = []
-        let canvas = PageCanvasView<HostPage>(frame: CGRect(x: 0, y: 0, width: 320, height: 500))
-        let runtime = try PageRuntime(HostPage())
+        let canvas = StageCanvas<HostPage>(frame: CGRect(x: 0, y: 0, width: 320, height: 500))
+        let runtime = try StageRuntime(HostPage())
 
         try runtime.apply(.init(), session: "A")
         #expect(LifecycleLog.events == ["title.bind"])
@@ -129,10 +129,10 @@ struct PageLayoutHostTests {
 
     @Test func hostingViewControllerForwardsAppearanceAutomatically() throws {
         LifecycleLog.events = []
-        let runtime = try PageRuntime(HostPage())
+        let runtime = try StageRuntime(HostPage())
         try runtime.apply(.init(), session: "A")
 
-        let vc = PageHostingViewController(runtime: runtime)
+        let vc = StageViewController(runtime: runtime)
         vc.loadViewIfNeeded()
         LifecycleLog.events = []
 

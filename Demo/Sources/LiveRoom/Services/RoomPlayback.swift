@@ -1,5 +1,5 @@
 import AVFoundation
-import PageComponentKit
+import StageKit
 import UIKit
 
 @MainActor
@@ -155,13 +155,13 @@ final class RoomPlaybackResource {
 
 @MainActor
 protocol RoomPlaybackAttaching: AnyObject {
-    func attach(_ resource: RoomPlaybackResource, in room: PageSessionID, to host: UIView)
+    func attach(_ resource: RoomPlaybackResource, in room: SessionID, to host: UIView)
 }
 
-final class RoomPlaybackService: RoomPlaybackAttaching, PageService {
-    private var session: PageSessionID?
+final class RoomPlaybackService: RoomPlaybackAttaching, Service {
+    private var session: SessionID?
 
-    func start(in session: PageSessionID) {
+    func start(in session: SessionID) {
         self.session = session
     }
 
@@ -169,7 +169,7 @@ final class RoomPlaybackService: RoomPlaybackAttaching, PageService {
         session = nil
     }
 
-    func attach(_ resource: RoomPlaybackResource, in room: PageSessionID, to host: UIView) {
+    func attach(_ resource: RoomPlaybackResource, in room: SessionID, to host: UIView) {
         precondition(room == session)
         let backdrop = resource.backdrop
         guard backdrop.superview !== host else { return }
@@ -179,8 +179,8 @@ final class RoomPlaybackService: RoomPlaybackAttaching, PageService {
     }
 }
 
-extension PageServices {
-    var roomPlayback: PageServiceEntry<any RoomPlaybackAttaching> { service() }
+extension Services {
+    var roomPlayback: ServiceEntry<any RoomPlaybackAttaching> { service() }
 
     func registerRoomPlaybackService() {
         roomPlayback.register { RoomPlaybackService() }.scope(.cached)
