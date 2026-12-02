@@ -6,7 +6,7 @@
 
 [English](README.md) | **中文**
 
-一套基于 Swift 宏的高性能 **无限流与多层舞台组件容器框架**——专为直播间、短视频流、语音房及复杂互动播放场景设计。
+一套基于 Swift 宏的高性能 **UIKit 组件化与无限流容器框架**——专为直播间、短视频流、语音房等高频交互场景设计。
 
 ---
 
@@ -35,7 +35,7 @@ flowchart LR
 | 职责 | 对应类型 |
 | :--- | :--- |
 | 组件生命周期、自声明布局与懒加载视图 | `Component`、`@Component`、`LayoutContribution` |
-| 舞台组件注册、Service 注册与骨架/动态布局 | `Stage`、`ComponentRegistry` |
+| 组件注册、Service 注册与骨架/动态布局 | `Stage`、`ComponentRegistry` |
 | 纯值类型、可序列化的声明式布局树与锚点 | `LayoutNode`、`@LayoutBuilder`、`Anchor` |
 | O(N) 两阶段纯 Frame 布局求解器 | `LayoutEngine`、`ProposedSize` |
 | 扁平 UIKit 画布与自动 VC 生命周期托管 | `StageCanvas`、`StageViewController` |
@@ -71,7 +71,7 @@ targets: [
 ]
 ```
 
-> **提示**：如果业务 target 未开启 `.defaultIsolation(MainActor.self)`，请在组件和舞台定义上显式标注 `@MainActor`。
+> **提示**：如果业务 target 未开启 `.defaultIsolation(MainActor.self)`，请在组件和 `Stage` 定义上显式标注 `@MainActor`。
 
 ---
 
@@ -190,7 +190,7 @@ extension Services {
 打开 [Demo/LiveRoomDemo.xcodeproj](Demo/LiveRoomDemo.xcodeproj)，选择 `LiveRoomDemo` 和 iPhone 模拟器运行，点击底部 **「直播」** Tab：
 
 - **零组件硬编码骨架**：[LiveRoomDefinition.swift](Demo/Sources/LiveRoom/Layout/LiveRoomDefinition.swift) 仅声明 6 个语义 `Anchor`，各组件在自身文件中自声明布局。
-- **预览进房无缝衔接**：预览页与全屏页共享同一个 `StageRuntime`，舞台组件与播放器无缝接续。
+- **预览进房无缝衔接**：预览页与全屏页共享同一个 `StageRuntime`，画面组件与播放器无缝接续。
 - **动态 JSON 布局**：在「更多 → 启用 DynamicLayout」中直接解码 `LayoutNode` JSON 树覆盖骨架，动态调整麦位并移位缩放浮层。
 
 ---
