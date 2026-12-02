@@ -191,6 +191,19 @@ extension Services {
 
 ## LiveRoomDemo
 
+<table>
+  <tr>
+    <th align="center">Live Preview (Countdown)</th>
+    <th align="center">Preview → Fullscreen Handoff</th>
+    <th align="center">Fullscreen Live Room</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/public/images/demo-preview.png" alt="Live Preview" width="240" /></td>
+    <td align="center"><img src="docs/public/images/demo-flow.gif" alt="Preview to Fullscreen Transition" width="240" /></td>
+    <td align="center"><img src="docs/public/images/demo-fullscreen.png" alt="Fullscreen Live Room" width="240" /></td>
+  </tr>
+</table>
+
 Open [Demo/LiveRoomDemo.xcodeproj](Demo/LiveRoomDemo.xcodeproj), select the `LiveRoomDemo` scheme on an iOS Simulator, and tap **直播**:
 
 - **Dual Pluggable Layouts (Frame & SnapKit)**: [RoomLayoutInfo.swift](Demo/Sources/LiveRoom/Layout/RoomLayoutInfo.swift) ships both `LiveRoomFrameLayout` (default, pure `CGRect` with zero canvas constraints) and `LiveRoomSnapKitLayout` (flat `UILayoutGuide` + SnapKit). Hot-swap between them at runtime from the overflow menu without recreating a single view.

@@ -24,6 +24,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let window = UIWindow(windowScene: windowScene)
         window.overrideUserInterfaceStyle = .dark
         window.rootViewController = experience.tabBar
+        if ProcessInfo.processInfo.arguments.contains("-startInLiveTab") {
+            experience.tabBar.selectedIndex = 1
+        }
         self.window = window
         window.makeKeyAndVisible()
     }

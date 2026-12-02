@@ -1,6 +1,15 @@
 {
-  "originHash" : "49af145b940f6f3d817ee5d9859d54c48911fe3e6875b325db6efa1945334f9a",
+  "originHash" : "81346753c7cceb6611eb807de55ed239dfc276fd1c73a5744819651f24c6dc72",
   "pins" : [
+    {
+      "identity" : "snapkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/SnapKit/SnapKit.git",
+      "state" : {
+        "revision" : "2842e6e84e82eb9a8dac0100ca90d9444b0307f4",
+        "version" : "5.7.1"
+      }
+    },
     {
       "identity" : "swift-syntax",
       "kind" : "remoteSourceControl",

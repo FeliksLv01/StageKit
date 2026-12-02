@@ -191,6 +191,19 @@ extension Services {
 
 ## 运行 LiveRoomDemo
 
+<table>
+  <tr>
+    <th align="center">直播预览页（倒计时）</th>
+    <th align="center">预览 → 全屏无缝转场</th>
+    <th align="center">正式全屏直播间</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/public/images/demo-preview.png" alt="直播预览页" width="240" /></td>
+    <td align="center"><img src="docs/public/images/demo-flow.gif" alt="预览进房转场" width="240" /></td>
+    <td align="center"><img src="docs/public/images/demo-fullscreen.png" alt="正式全屏直播间" width="240" /></td>
+  </tr>
+</table>
+
 打开 [Demo/LiveRoomDemo.xcodeproj](Demo/LiveRoomDemo.xcodeproj)，选择 `LiveRoomDemo` 和 iPhone 模拟器运行，点击底部 **「直播」** Tab：
 
 - **双套可插拔布局（Frame & SnapKit 运行期热切换）**：[RoomLayoutInfo.swift](Demo/Sources/LiveRoom/Layout/RoomLayoutInfo.swift) 同时提供默认纯 Frame 布局 `LiveRoomFrameLayout`（画布零约束）与 `LiveRoomSnapKitLayout`（扁平 `UILayoutGuide` + SnapKit），可在「更多」菜单中运行期一键热切换，所有组件视图 100% 复用。

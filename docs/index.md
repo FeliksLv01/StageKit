@@ -26,3 +26,20 @@ features:
   - title: Infinite-Feed Ready
     details: Built-in Visibility state machine (offScreen, onScreen, willCenter, centered) and TTL-guarded HandoffPool for seamless preview-to-fullscreen player transitions.
 ---
+
+## LiveRoomDemo Preview
+
+<div style="display: flex; flex-wrap: wrap; gap: 20px; justify-content: center; margin-top: 24px;">
+  <figure style="margin: 0; text-align: center;">
+    <img src="/images/demo-preview.png" alt="Live Preview" style="width: 240px; border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.2);" />
+    <figcaption style="margin-top: 8px; font-size: 13px; opacity: 0.75;">Live Preview</figcaption>
+  </figure>
+  <figure style="margin: 0; text-align: center;">
+    <img src="/images/demo-flow.gif" alt="Preview to Fullscreen Handoff" style="width: 240px; border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.2);" />
+    <figcaption style="margin-top: 8px; font-size: 13px; opacity: 0.75;">Preview → Fullscreen Handoff</figcaption>
+  </figure>
+  <figure style="margin: 0; text-align: center;">
+    <img src="/images/demo-fullscreen.png" alt="Fullscreen Live Room" style="width: 240px; border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.2);" />
+    <figcaption style="margin-top: 8px; font-size: 13px; opacity: 0.75;">Fullscreen Live Room</figcaption>
+  </figure>
+</div>
