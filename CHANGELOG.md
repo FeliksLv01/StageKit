@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Renamed to `StageKit`**: Unified package, macros, and unprefixed Swift API (`@Component`, `@Injected`, `StageRuntime`, `StageCanvas`, `StageViewController`, `StageLayout`).
 - **Pluggable `StageLayout` Architecture**: Flat `StageCanvas` hosting with `StageLayout` + `StageLayoutContext` (`UILayoutGuide` anchors, `state`, and `dataBoard`), supporting flat Auto Layout / SnapKit, pure `CGRect` Frame / PinLayout / Yoga, and runtime hot-swapping without recreating views.
-- **DocC Documentation & GitHub Pages Workflow**: Added `StageKit.docc` catalog with architecture articles and `.github/workflows/docs.yml` for automated static DocC deployment.
+- **VitePress Documentation & GitHub Pages Workflow**: Added bilingual (`en` / `zh`) VitePress documentation site in `docs/` with fast Ubuntu `.github/workflows/docs.yml` deployment.
 - **Type-Safe `DataBoard` & Protocol Messaging**: Session-scoped reactive KV bus with optional value caching and `context.component(conformingTo:)` / `components(conformingTo:)`.
 - **Upgraded Service DI**: Added `.runtime` cross-session scope, service-to-service factory DI (`register { resolver in ... }`), and optional-type `@Injected` support.
 - **Infinite-Feed Visibility & Resource Handoff**: Added `Visibility` (`.offScreen`, `.onScreen`, `.willCenter`, `.centered`) and TTL-guarded `HandoffPool`.

@@ -2,10 +2,10 @@
 
 [![Swift](https://img.shields.io/badge/Swift-6.2%2B-orange.svg?style=flat-square)](https://swift.org)
 [![Platform](https://img.shields.io/badge/Platform-iOS%2015%2B-blue.svg?style=flat-square)](https://developer.apple.com)
-[![DocC](https://img.shields.io/badge/Docs-DocC-purple.svg?style=flat-square)](https://felikslv01.github.io/StageKit/documentation/stagekit/)
+[![Docs](https://img.shields.io/badge/Docs-VitePress-purple.svg?style=flat-square)](https://felikslv01.github.io/StageKit/zh/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg?style=flat-square)](LICENSE)
 
-[English](README.md) | **中文** | [完整 API 与架构文档 (DocC)](https://felikslv01.github.io/StageKit/documentation/stagekit/)
+[English](README.md) | **中文** | [完整文档站](https://felikslv01.github.io/StageKit/zh/)
 
 一套基于 Swift 宏的高性能 **UIKit 组件化与无限流容器框架**——专为直播间、短视频流、语音房等高频交互场景设计。
 

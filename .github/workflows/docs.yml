@@ -1,8 +1,11 @@
-name: Build & Deploy DocC
+name: Deploy VitePress Docs
 
 on:
   push:
     branches: [main]
+    paths:
+      - 'docs/**'
+      - '.github/workflows/docs.yml'
   workflow_dispatch:
 
 permissions:
@@ -16,42 +19,34 @@ concurrency:
 
 jobs:
   build:
-    name: Build DocC Archive
-    runs-on: macos-latest
+    name: Build VitePress Site
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docs
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Build DocC documentation
-        run: |
-          xcodebuild docbuild \
-            -scheme StageKit \
-            -destination "generic/platform=iOS" \
-            -derivedDataPath .build/docc-derived
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
 
-          ARCHIVE=$(find .build/docc-derived -name "StageKit.doccarchive" | head -n 1)
-          xcrun docc process-archive transform-for-static-hosting "$ARCHIVE" \
-            --output-path ./docs-site \
-            --hosting-base-path StageKit
+      - name: Install dependencies
+        run: npm ci
 
-          cat > ./docs-site/index.html <<'HTML'
-          <!doctype html>
-          <html lang="en">
-          <head>
-            <meta charset="utf-8">
-            <meta http-equiv="refresh" content="0; url=documentation/stagekit/">
-            <title>StageKit Documentation</title>
-          </head>
-          <body>
-            <p>Redirecting to <a href="documentation/stagekit/">StageKit Documentation</a>...</p>
-          </body>
-          </html>
-          HTML
+      - name: Build docs
+        run: npm run docs:build
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: ./docs-site
+          path: docs/.vitepress/dist
 
   deploy:
     name: Deploy to GitHub Pages

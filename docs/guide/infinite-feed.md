@@ -1,21 +1,23 @@
 # Infinite-Feed Architecture
 
-Coordinate vertical paging visibility, decoupled component messaging, and seamless player handoff.
+Coordinate vertical paging visibility, decoupled component messaging, and seamless player handoff across rooms.
 
 ## Visibility State Machine
 
-In infinite-feed containers (such as vertical live-room or short-video pagers), cells transition through four visibility states represented by ``Visibility``:
+In infinite-feed containers (vertical live-room or short-video pagers), cells transition through four `Visibility` states:
 
-1. ``Visibility/offScreen`` — Cell is outside the viewport or being recycled.
-2. ``Visibility/onScreen`` — Cell entered the viewport while scrolling.
-3. ``Visibility/willCenter`` — Drag ended targeting this cell; ideal for pre-warming media playback.
-4. ``Visibility/centered`` — Paging settled on this cell; start active playback and timers.
+| State | Meaning | Typical Component Action |
+| :--- | :--- | :--- |
+| `.offScreen` | Cell is outside the viewport or recycled | Stop playback, pause timers |
+| `.onScreen` | Cell entered viewport while scrolling | Prepare lightweight UI |
+| `.willCenter` | Drag ended targeting this cell | Pre-warm media player |
+| `.centered` | Paging settled on this cell | Start active playback & timers |
 
 Forward pager events via `runtime.setVisibility(_:)` or `canvas.setVisibility(_:)`. Components respond by implementing `visibilityDidChange(_:)`.
 
-## Reactive Communication with `DataBoard`
+## Reactive Communication (`DataBoard`)
 
-``DataBoard`` provides a session-scoped, type-safe reactive key-value bus with optional value caching (automatically cleared on session switch or `runtime.close()`):
+`DataBoard` is a session-scoped, type-safe reactive key-value bus with optional value caching (automatically cleared on session switch or `runtime.close()`):
 
 ```swift
 extension DataKey where Value == Bool {
@@ -44,7 +46,7 @@ for listener in context.components(conformingTo: (any BroadcastListener).self) {
 
 ## Resource Handoff (`HandoffPool`)
 
-Use ``HandoffPool`` to transfer live resources (like an active media player) from a preview feed into a fullscreen room without black frames or leaks. If no consumer claims the resource before `ttl` elapses, `onExpire` stops and releases it automatically:
+Transfer live resources (such as an active player) from a preview feed into a fullscreen room without black frames or leaks. Unclaimed resources are automatically stopped when `ttl` elapses:
 
 ```swift
 // Preview deposits active player (0.5s TTL)
