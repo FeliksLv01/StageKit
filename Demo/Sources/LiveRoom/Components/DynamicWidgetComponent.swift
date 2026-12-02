@@ -5,7 +5,7 @@ import UIKit
 final class DynamicWidgetComponent {
     typealias State = RoomState
 
-    private lazy var label = {
+    lazy var view: UILabel = {
         let label = RoomStyle.label(size: 12, weight: .bold)
         label.textColor = RoomStyle.background
         label.textAlignment = .center
@@ -17,5 +17,7 @@ final class DynamicWidgetComponent {
         return label
     }()
 
-    func makeView() -> UILabel { label }
+    static func isActive(for state: RoomState) -> Bool {
+        state.mode == .full && state.activity.usesDynamicLayout && state.activity.showsWidget
+    }
 }

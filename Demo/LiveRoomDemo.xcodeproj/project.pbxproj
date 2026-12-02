@@ -8,7 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		11ED400C25A80B491E366445 /* DynamicLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E4240DD41C76177115F2F8F /* DynamicLayout.swift */; };
-		147B4865FA5AE10A90A6B602 /* StageKit in Frameworks */ = {isa = PBXBuildFile; productRef = 277FBD3B3891CE1EFDB394D5 /* StageKit */; };
+		147B4865FA5AE10A90A6B602 /* StageKit in Frameworks */ = {isa = PBXBuildFile; productRef = 0CD2AFD637CBC6E143F47368 /* StageKit */; };
 		16E90E45661BEA24CC8E66D4 /* RoomOverlayComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35AD65392C66E3C2D221BFE9 /* RoomOverlayComponents.swift */; };
 		17BC805A75DB75F991795AB9 /* RoomPager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6087C951D37DB9A1876B7CF7 /* RoomPager.swift */; };
 		1F8BDB64830424565682BE2F /* RoomHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 675F2846B4418EF8B07E8CFA /* RoomHeaderView.swift */; };
@@ -16,6 +16,7 @@
 		3836FF2DA62FDABDA5680B1A /* RoomContentComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E6D77CAB77F5DD13A60B93B /* RoomContentComponents.swift */; };
 		3BA3BC403CCBA2FB47129D14 /* RoomViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2295CC5D0F6855B84465B6F /* RoomViewController.swift */; };
 		4FC165F359A35A719B16BDB4 /* GiftFlower.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = E848CFAD7D8BFE450955C0D1 /* GiftFlower.mp4 */; };
+		57356330CB292880FC4107F1 /* SnapKit in Frameworks */ = {isa = PBXBuildFile; productRef = AD326BCACA0B5DE61985C7A2 /* SnapKit */; };
 		5D0A9FDCD1EDAC4A79845606 /* HomeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9F9B33E29FBB3344852597F /* HomeViewController.swift */; };
 		68B10F844193DCC3F4F0D4E8 /* LiveRoomExperience.swift in Sources */ = {isa = PBXBuildFile; fileRef = A21E2D82DE303C0E01D6B60C /* LiveRoomExperience.swift */; };
 		74088312D1A93259407FA910 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FBA4389528DCE05D62D36FA /* AppDelegate.swift */; };
@@ -79,6 +80,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				147B4865FA5AE10A90A6B602 /* StageKit in Frameworks */,
+				57356330CB292880FC4107F1 /* SnapKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -227,7 +229,8 @@
 			);
 			name = LiveRoomDemo;
 			packageProductDependencies = (
-				277FBD3B3891CE1EFDB394D5 /* StageKit */,
+				0CD2AFD637CBC6E143F47368 /* StageKit */,
+				AD326BCACA0B5DE61985C7A2 /* SnapKit */,
 			);
 			productName = LiveRoomDemo;
 			productReference = 1BC411A91730C781E2980275 /* LiveRoomDemo.app */;
@@ -254,6 +257,7 @@
 			mainGroup = 9A8AB5F5A9497AC2549508B5;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				C54C5573C81C34D4D2AAA83D /* XCRemoteSwiftPackageReference "SnapKit" */,
 				4AF3D1E282347C5E90C4450D /* XCLocalSwiftPackageReference ".." */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -509,10 +513,26 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		C54C5573C81C34D4D2AAA83D /* XCRemoteSwiftPackageReference "SnapKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/SnapKit/SnapKit.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 5.7.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
-		277FBD3B3891CE1EFDB394D5 /* StageKit */ = {
+		0CD2AFD637CBC6E143F47368 /* StageKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = StageKit;
+		};
+		AD326BCACA0B5DE61985C7A2 /* SnapKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C54C5573C81C34D4D2AAA83D /* XCRemoteSwiftPackageReference "SnapKit" */;
+			productName = SnapKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

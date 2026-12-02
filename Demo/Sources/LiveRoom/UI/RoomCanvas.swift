@@ -3,12 +3,27 @@ import UIKit
 
 @MainActor
 final class RoomCanvas: StageCanvas<LiveRoomDefinition> {
+    enum LayoutMode: String {
+        case frame = "Frame"
+        case snapKit = "SnapKit"
+    }
+
+    var layoutMode: LayoutMode = .frame {
+        didSet {
+            guard layoutMode != oldValue else { return }
+            layout = switch layoutMode {
+            case .frame: LiveRoomFrameLayout()
+            case .snapKit: LiveRoomSnapKitLayout()
+            }
+        }
+    }
+
     static func roomHost() -> RoomCanvas {
         RoomCanvas()
     }
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    init() {
+        super.init(frame: .zero, layout: LiveRoomFrameLayout())
         layoutMargins = .zero
         // The pager supplies the presenting controller's safe area as margins.
         insetsLayoutMarginsFromSafeArea = false

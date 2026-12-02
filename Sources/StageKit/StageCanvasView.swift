@@ -9,22 +9,16 @@ public extension ComponentRegistry where Content == UIView {
     }
 }
 
-/// Optional fast-path measurement protocol for component views hosted inside `StageCanvas`.
-/// Conform to this protocol when a view wants exact control over how it responds to a `ProposedSize`.
-@MainActor
-public protocol SizeFitting: AnyObject {
-    func sizeThatFits(_ proposal: ProposedSize) -> CGSize
-}
-
 /// A flat UIKit canvas view that mounts `StageRuntime` components directly as subviews
-/// and lays them out with `LayoutEngine` in O(N) time without `UIStackView` or global Auto Layout.
+/// and delegates positioning to a pluggable `StageLayout` (Auto Layout, SnapKit, pure Frame, or Yoga).
 @MainActor
 open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UIView {
     private enum AppearanceState {
         case disappeared, appearing, appeared, disappearing
     }
 
-    /// When `true`, `layoutMargins` are used as safe-area insets (useful when embedded inside a paging `UIScrollView`).
+    /// When `true`, `layoutMargins` are exposed as `safeAreaInsets` in `StageLayoutContext`
+    /// (useful when embedded inside a paging `UIScrollView`).
     public var usesLayoutMarginsAsSafeArea: Bool = false {
         didSet {
             if usesLayoutMarginsAsSafeArea != oldValue {
@@ -33,15 +27,36 @@ open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UI
         }
     }
 
+    /// The active pluggable layout strategy. Replacing `layout` tears down the previous layout,
+    /// prepares the new one, and reapplies it to all currently mounted views without recreating them.
+    public var layout: (any StageLayout<Definition.State>)? {
+        didSet {
+            guard oldValue !== layout else { return }
+            if let oldValue {
+                oldValue.teardown(in: makeLayoutContext())
+            }
+            isLayoutPrepared = false
+            prepareLayoutIfNeeded()
+            if let layout {
+                layout.update(in: makeLayoutContext())
+            }
+            setNeedsLayout()
+        }
+    }
+
     private var mounted: [ComponentID: MountedViewEntry] = [:]
     private var mountedOrder: [ComponentID] = []
     private var mountActions: [ComponentID: (StageRuntime<Definition>) -> Void] = [:]
     private var externalContainers: [ComponentID: WeakViewBox] = [:]
+    private var guides: [AnchorID: UILayoutGuide] = [:]
     private weak var runtime: StageRuntime<Definition>?
     private var appearance: AppearanceState = .disappeared
+    private var isLayoutPrepared = false
 
-    public override init(frame: CGRect) {
+    public init(frame: CGRect = .zero, layout: (any StageLayout<Definition.State>)? = nil) {
+        self.layout = layout
         super.init(frame: frame)
+        prepareLayoutIfNeeded()
     }
 
     @available(*, unavailable)
@@ -50,6 +65,9 @@ open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UI
     }
 
     isolated deinit {
+        if let layout {
+            layout.teardown(in: makeLayoutContext())
+        }
         runtime?.detachHost(owner: self)
         for id in mountedOrder.reversed() {
             detachComponent(id, notifyLifecycle: false)
@@ -57,7 +75,7 @@ open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UI
     }
 
     /// Attaches this canvas to `runtime`. Subsequent `runtime.apply` and `runtime.close` calls
-    /// automatically mount, reorder, lay out, and unmount component views.
+    /// automatically mount, reorder, invoke `layout.update(in:)`, and unmount component views.
     public func attach(to runtime: StageRuntime<Definition>) {
         if self.runtime !== runtime {
             self.runtime?.detachHost(owner: self)
@@ -75,6 +93,7 @@ open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UI
                 self?.sync()
             }
         )
+        prepareLayoutIfNeeded()
         sync()
     }
 
@@ -173,43 +192,50 @@ open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UI
     open override func layoutSubviews() {
         super.layoutSubviews()
         guard let runtime else { return }
-
-        let insets = usesLayoutMarginsAsSafeArea ? layoutMargins : safeAreaInsets
-        let scale = window?.screen.scale ?? traitCollection.displayScale
-        let metrics = LayoutMetrics(
-            safeAreaInsets: LayoutInsets(
-                top: insets.top,
-                leading: insets.left,
-                bottom: insets.bottom,
-                trailing: insets.right
-            ),
-            displayScale: scale > 0 ? scale : 1
-        )
-
-        let result = LayoutEngine.layout(
-            runtime.layout,
-            in: bounds,
-            metrics: metrics
-        ) { [weak self] id, proposal in
-            guard let self, let entry = self.mounted[id], entry.externalContainer == nil, let view = entry.view else {
-                return .zero
-            }
-            return Self.measureView(view, proposal: proposal)
-        }
-
-        for item in result.frames {
-            guard let entry = mounted[item.id], entry.externalContainer == nil, let view = entry.view else { continue }
-            if view.frame != item.frame {
-                view.frame = item.frame
-            }
-        }
-
+        prepareLayoutIfNeeded()
+        layout?.layoutSubviews(in: makeLayoutContext())
         for id in mountedOrder {
             runtime.notifyDidLayout(id)
         }
     }
 
     // MARK: - Synchronization
+
+    private func prepareLayoutIfNeeded() {
+        guard !isLayoutPrepared, let layout else { return }
+        isLayoutPrepared = true
+        layout.prepare(in: makeLayoutContext())
+    }
+
+    private func makeLayoutContext() -> StageLayoutContext<Definition.State> {
+        let insets = usesLayoutMarginsAsSafeArea ? layoutMargins : safeAreaInsets
+        let board = runtime?.dataBoard ?? DataBoard()
+        let activeIDs = mountedOrder.filter { mounted[$0]?.externalContainer == nil }
+        return StageLayoutContext(
+            canvas: self,
+            state: runtime?.state,
+            componentIDs: activeIDs,
+            dataBoard: board,
+            safeAreaInsets: insets,
+            viewByID: { [weak self] id in
+                guard let entry = self?.mounted[id], entry.externalContainer == nil else { return nil }
+                return entry.view
+            },
+            typedViewLookup: { [weak self] id, expectedType in
+                guard let self, let entry = self.mounted[id], entry.externalContainer == nil else { return nil }
+                return self.runtime?.originalView(for: id, expectedType: expectedType)
+            },
+            guideLookup: { [weak self] id in
+                guard let self else { return UILayoutGuide() }
+                if let existing = self.guides[id] { return existing }
+                let guide = UILayoutGuide()
+                guide.identifier = "StageKit.anchor.\(id.rawValue)"
+                self.addLayoutGuide(guide)
+                self.guides[id] = guide
+                return guide
+            }
+        )
+    }
 
     private func sync() {
         guard let runtime else { return }
@@ -266,13 +292,16 @@ open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UI
 
         mountedOrder = ids
 
-        // Ensure canvas subview z-order strictly matches declaration order.
+        // Ensure canvas subview z-order strictly matches active component order.
         for (targetIndex, view) in canvasViewsInOrder.enumerated() {
             if subviews.indices.contains(targetIndex), subviews[targetIndex] === view {
                 continue
             }
             insertSubview(view, at: min(targetIndex, subviews.count))
         }
+
+        prepareLayoutIfNeeded()
+        layout?.update(in: makeLayoutContext())
 
         for id in newlyMounted {
             runtime.notifyDidMount(id)
@@ -317,7 +346,6 @@ open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UI
                 }
             )
         } else {
-            view.translatesAutoresizingMaskIntoConstraints = true
             addSubview(view)
             return MountedViewEntry(
                 view: view,
@@ -356,57 +384,19 @@ open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UI
             runtime?.notifyDidUnmount(id)
         }
     }
-
-    // MARK: - Leaf View Measurement
-
-    static func measureView(_ view: UIView, proposal: ProposedSize) -> CGSize {
-        if let fitting = view as? any SizeFitting {
-            return fitting.sizeThatFits(proposal)
-        }
-
-        if usesAutoLayoutInternally(view) {
-            let compressed = view.systemLayoutSizeFitting(
-                UIView.layoutFittingCompressedSize,
-                withHorizontalFittingPriority: .fittingSizeLevel,
-                verticalFittingPriority: .fittingSizeLevel
-            )
-            if let proposedW = proposal.width, compressed.width > proposedW {
-                return view.systemLayoutSizeFitting(
-                    CGSize(width: proposedW, height: UIView.layoutFittingCompressedSize.height),
-                    withHorizontalFittingPriority: .required,
-                    verticalFittingPriority: .fittingSizeLevel
-                )
-            }
-            return compressed
-        }
-
-        let target = CGSize(
-            width: proposal.width ?? CGFloat.greatestFiniteMagnitude,
-            height: proposal.height ?? CGFloat.greatestFiniteMagnitude
-        )
-        let fitted = view.sizeThatFits(target)
-        return CGSize(
-            width: min(fitted.width, proposal.width ?? fitted.width),
-            height: min(fitted.height, proposal.height ?? fitted.height)
-        )
-    }
-
-    private static func usesAutoLayoutInternally(_ view: UIView) -> Bool {
-        if !view.constraints.isEmpty { return true }
-        for subview in view.subviews where !subview.translatesAutoresizingMaskIntoConstraints {
-            return true
-        }
-        return false
-    }
 }
 
 /// A `UIViewController` that hosts a `StageCanvas` as its root view and automatically
 /// forwards all appearance lifecycle events to mounted components with zero boilerplate.
 @MainActor
 open class StageViewController<Definition: Stage>: UIViewController where Definition.Content == UIView {
-    public let canvas = StageCanvas<Definition>()
+    public let canvas: StageCanvas<Definition>
 
-    public init(runtime: StageRuntime<Definition>? = nil) {
+    public init(
+        runtime: StageRuntime<Definition>? = nil,
+        layout: (any StageLayout<Definition.State>)? = nil
+    ) {
+        canvas = StageCanvas<Definition>(layout: layout)
         super.init(nibName: nil, bundle: nil)
         if let runtime {
             canvas.attach(to: runtime)

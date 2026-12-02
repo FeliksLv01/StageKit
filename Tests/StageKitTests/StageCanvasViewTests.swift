@@ -18,8 +18,8 @@ private enum LifecycleLog {
 @MainActor
 private final class Title {
     typealias State = HostState
-    private lazy var label = {
-        LifecycleLog.events.append("title.makeView")
+    lazy var view: UILabel = {
+        LifecycleLog.events.append("title.view")
         let label = UILabel()
         NSLayoutConstraint.activate([
             label.widthAnchor.constraint(equalToConstant: 80),
@@ -39,14 +39,13 @@ private final class Title {
     func willDisappear(_ animated: Bool) { LifecycleLog.events.append("title.willDisappear") }
     func didDisappear(_ animated: Bool) { LifecycleLog.events.append("title.didDisappear") }
     func didLayout() { LifecycleLog.events.append("title.didLayout") }
-    func makeView() -> UILabel { label }
 }
 
 @Component
 @MainActor
 private final class Action {
     typealias State = HostState
-    private lazy var button = {
+    lazy var view: UIButton = {
         let button = UIButton()
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: 60),
@@ -54,7 +53,6 @@ private final class Action {
         ])
         return button
     }()
-    func makeView() -> UIButton { button }
 }
 
 @MainActor
@@ -67,15 +65,57 @@ private struct HostPage: Stage {
         registry.register(Action.self)
     }
 
-    @LayoutBuilder
-    static func layout(for state: HostState) -> LayoutNode {
+    @ComponentListBuilder
+    static func components(for state: HostState) -> [ComponentID]? {
         if state.visible {
-            VStack(alignment: state.trailing ? .trailing : .leading, spacing: 6) {
-                if state.reverse { Action.node() }
-                Title.node()
-                if !state.reverse { Action.node() }
+            if state.reverse { Action.id }
+            Title.id
+            if !state.reverse { Action.id }
+        }
+    }
+}
+
+@MainActor
+private final class FlatAutoLayout: StageLayout {
+    private var rules: [NSLayoutConstraint] = []
+
+    func update(in ctx: StageLayoutContext<HostState>) {
+        NSLayoutConstraint.deactivate(rules)
+        rules.removeAll()
+        guard let state = ctx.state else { return }
+
+        var topAnchor = ctx.canvas.topAnchor
+        var spacing: CGFloat = 8
+        for id in ctx.componentIDs {
+            guard let view = ctx.view(for: id) else { continue }
+            view.translatesAutoresizingMaskIntoConstraints = false
+            rules.append(view.topAnchor.constraint(equalTo: topAnchor, constant: spacing))
+            if state.trailing {
+                rules.append(view.trailingAnchor.constraint(equalTo: ctx.canvas.trailingAnchor, constant: -10))
+            } else {
+                rules.append(view.leadingAnchor.constraint(equalTo: ctx.canvas.leadingAnchor, constant: 10))
             }
-            .padding(top: 8, leading: 10, bottom: 8, trailing: 10)
+            topAnchor = view.bottomAnchor
+            spacing = 6
+        }
+        NSLayoutConstraint.activate(rules)
+    }
+
+    func teardown(in ctx: StageLayoutContext<HostState>) {
+        NSLayoutConstraint.deactivate(rules)
+        rules.removeAll()
+    }
+}
+
+@MainActor
+private final class PureFrameLayout: StageLayout {
+    func layoutSubviews(in ctx: StageLayoutContext<HostState>) {
+        var y: CGFloat = 20
+        for id in ctx.componentIDs {
+            guard let view = ctx.view(for: id) else { continue }
+            view.translatesAutoresizingMaskIntoConstraints = true
+            view.frame = CGRect(x: 16, y: y, width: 100, height: 30)
+            y += 40
         }
     }
 }
@@ -83,9 +123,9 @@ private struct HostPage: Stage {
 @Suite(.serialized)
 @MainActor
 struct StageCanvasTests {
-    @Test func canvasKeepsFlatHierarchyAndDrivesLifecycleAutomatically() throws {
+    @Test func canvasKeepsFlatHierarchySupportsHotSwappingLayoutsAndDrivesLifecycle() throws {
         LifecycleLog.events = []
-        let canvas = StageCanvas<HostPage>(frame: CGRect(x: 0, y: 0, width: 320, height: 500))
+        let canvas = StageCanvas<HostPage>(frame: CGRect(x: 0, y: 0, width: 320, height: 500), layout: FlatAutoLayout())
         let runtime = try StageRuntime(HostPage())
 
         try runtime.apply(.init(), session: "A")
@@ -93,9 +133,8 @@ struct StageCanvasTests {
 
         LifecycleLog.events = []
         canvas.attach(to: runtime)
-        #expect(LifecycleLog.events == ["title.makeView", "title.willMount", "title.didMount"])
+        #expect(LifecycleLog.events == ["title.view", "title.willMount", "title.didMount"])
 
-        // Flat hierarchy: no intermediate UIStackView or wrapper views.
         let titleView = try #require(runtime.view(for: Title.self))
         let actionView = try #require(runtime.view(for: Action.self))
         #expect(canvas.subviews == [titleView, actionView])
@@ -104,12 +143,18 @@ struct StageCanvasTests {
         #expect(titleView.frame == CGRect(x: 230, y: 8, width: 80, height: 24))
         #expect(actionView.frame == CGRect(x: 250, y: 38, width: 60, height: 24))
 
-        // Reordering and alignment changes reuse the exact same views.
+        // Reordering and state-driven layout changes reuse the exact same views.
         try runtime.apply(.init(reverse: true, trailing: false), session: "A")
         canvas.layoutIfNeeded()
         #expect(canvas.subviews == [actionView, titleView])
         #expect(actionView.frame == CGRect(x: 10, y: 8, width: 60, height: 24))
         #expect(titleView.frame == CGRect(x: 10, y: 38, width: 80, height: 24))
+
+        // Hot-swapping to a pure Frame layout reuses views without recreating them.
+        canvas.layout = PureFrameLayout()
+        canvas.layoutIfNeeded()
+        #expect(actionView.frame == CGRect(x: 16, y: 20, width: 100, height: 30))
+        #expect(titleView.frame == CGRect(x: 16, y: 60, width: 100, height: 30))
 
         // External container escape hatch mounts into external view.
         let external = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
@@ -132,7 +177,7 @@ struct StageCanvasTests {
         let runtime = try StageRuntime(HostPage())
         try runtime.apply(.init(), session: "A")
 
-        let vc = StageViewController(runtime: runtime)
+        let vc = StageViewController(runtime: runtime, layout: FlatAutoLayout())
         vc.loadViewIfNeeded()
         LifecycleLog.events = []
 

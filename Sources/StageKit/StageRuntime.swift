@@ -17,9 +17,9 @@ public enum StageError: Error, Equatable, CustomStringConvertible, LocalizedErro
         case let .duplicateService(name):
             "Duplicate service registration for '\(name)'."
         case let .duplicatePlacement(id):
-            "Component '\(id.rawValue)' appears more than once in the same layout."
+            "Component '\(id.rawValue)' appears more than once in the active component list."
         case let .unknownComponent(id):
-            "Layout references unregistered component ID '\(id.rawValue)'."
+            "Stage references unregistered component ID '\(id.rawValue)'."
         case let .missingService(component, service):
             "Component '\(component.rawValue)' requires unregistered service '\(service)'."
         case let .ambiguousService(component, service):
@@ -32,23 +32,23 @@ public enum StageError: Error, Equatable, CustomStringConvertible, LocalizedErro
     public var errorDescription: String? { description }
 }
 
-/// Coordinates component instantiation, reuse, anchor resolution, scoped service lifecycles,
+/// Coordinates component instantiation, reuse, scoped service lifecycles,
 /// session-scoped `DataBoard` messaging, and infinite-feed visibility states.
 @MainActor
 public final class StageRuntime<Definition: Stage> {
     /// The active session ID, or `nil` before the first `apply` or after `close()`.
     public private(set) var session: SessionID?
 
-    /// The resolved declarative layout tree (all anchors expanded).
-    public private(set) var layout: LayoutNode = .empty
+    /// The latest business state applied to this runtime, or `nil` before the first `apply` or after `close()`.
+    public private(set) var state: Definition.State?
 
-    /// Active component IDs in depth-first declaration order (which also defines z-order).
+    /// Active component IDs in back-to-front z-order.
     public private(set) var componentIDs: [ComponentID] = []
 
     /// Current infinite-feed visibility state.
     public private(set) var visibility: Visibility = .offScreen
 
-    /// Session-scoped reactive key-value bus shared by all active components and the host.
+    /// Session-scoped reactive key-value bus shared by all active components, layouts, and the host.
     /// Cleared automatically when switching sessions or closing the runtime.
     public let dataBoard = DataBoard()
 
@@ -86,16 +86,22 @@ public final class StageRuntime<Definition: Stage> {
         tearDown()
     }
 
-    /// Evaluates `Definition.layout(for: state)`, expands any `Anchor` nodes with self-declared
-    /// component contributions, reconciles components and scoped services, and notifies any attached host.
-    public func apply(_ state: Definition.State, session nextSession: SessionID) throws {
+    /// Evaluates active components for `state`, reconciles component instances and scoped services,
+    /// and notifies any attached `StageCanvas`.
+    public func apply(_ nextState: Definition.State, session nextSession: SessionID) throws {
         guard !isUpdating else { throw StageError.reentrantUpdate }
         isUpdating = true
         defer { isUpdating = false }
 
-        let rawLayout = try Definition.layout(for: state)
-        let nextLayout = resolveAnchors(in: rawLayout, for: state)
-        let nextIDs = nextLayout.componentIDs()
+        let nextIDs: [ComponentID]
+        if let explicit = try Definition.components(for: nextState) {
+            nextIDs = explicit
+        } else {
+            nextIDs = registrationOrder.filter { id in
+                registry[id]?.isActive(nextState) == true
+            }
+        }
+
         let (componentKeys, requiredServices) = try resolve(nextIDs)
         let switchingSession = session != nextSession
 
@@ -128,7 +134,7 @@ public final class StageRuntime<Definition: Stage> {
         }
 
         // Pre-instantiate newly entering components so component-to-component protocol lookups
-        // during `bind(_:)` can see peer components in the same layout pass.
+        // during `bind(_:)` can see peer components in the same update pass.
         var freshlyBound: [ComponentID] = []
         for id in nextIDs {
             guard let registration = registry[id] else { continue }
@@ -150,7 +156,7 @@ public final class StageRuntime<Definition: Stage> {
         for id in nextIDs {
             guard var component = components[id] else { continue }
             if !switchingSession, !freshlyBound.contains(id) {
-                component.update(state)
+                component.update(nextState)
                 continue
             }
 
@@ -161,7 +167,7 @@ public final class StageRuntime<Definition: Stage> {
             components[id] = component
             component.bind(Context(
                 session: nextSession,
-                state: state,
+                state: nextState,
                 dataBoard: dataBoard,
                 resolver: resolver,
                 componentLookup: lookup
@@ -172,7 +178,7 @@ public final class StageRuntime<Definition: Stage> {
         }
 
         session = nextSession
-        layout = nextLayout
+        state = nextState
         componentIDs = nextIDs
         hostDidUpdate?()
     }
@@ -187,7 +193,7 @@ public final class StageRuntime<Definition: Stage> {
     }
 
     /// Unbinds all active components, stops all running services (including `.runtime` services),
-    /// clears `dataBoard`, and resets the layout.
+    /// clears `dataBoard`, and resets the active state.
     public func close() throws {
         guard !isUpdating else { throw StageError.reentrantUpdate }
         isUpdating = true
@@ -205,8 +211,8 @@ public final class StageRuntime<Definition: Stage> {
         components.removeAll()
         dataBoard.clear()
         stopServices(except: [])
-        layout = .empty
         componentIDs = []
+        state = nil
         session = nil
         visibility = .offScreen
         hostDidUpdate?()
@@ -222,6 +228,11 @@ public final class StageRuntime<Definition: Stage> {
     /// Returns the type-erased view for an active component ID, lazily creating it if needed.
     public func view(for id: ComponentID) -> Definition.Content? {
         ensureView(for: id)?.content
+    }
+
+    func originalView(for id: ComponentID, expectedType: ObjectIdentifier) -> Any? {
+        guard let active = components[id], active.componentType == expectedType else { return nil }
+        return ensureView(for: id)?.original
     }
 
     /// Returns the first active component conforming to `protocolType`.
@@ -287,23 +298,6 @@ public final class StageRuntime<Definition: Stage> {
 
     // MARK: - Internal Resolution Helpers
 
-    private func resolveAnchors(in rawLayout: LayoutNode, for state: Definition.State) -> LayoutNode {
-        guard rawLayout.containsAnchors else { return rawLayout }
-        let explicitIDs = Set(rawLayout.componentIDs())
-        var grouped: [AnchorID: [(order: Int, node: LayoutNode)]] = [:]
-
-        for id in registrationOrder where !explicitIDs.contains(id) {
-            guard let registration = registry[id],
-                  let contribution = registration.layoutContribution(state) else { continue }
-            grouped[contribution.anchor, default: []].append((contribution.order, contribution.node))
-        }
-
-        let sorted = grouped.mapValues { entries in
-            entries.sorted { $0.order < $1.order }.map(\.node)
-        }
-        return rawLayout.resolvingAnchors(sorted)
-    }
-
     private func makeServiceSlot(_ definition: ServiceDefinition, session: SessionID) -> ServiceSlot {
         ServiceSlot(definition, session: session) { [weak self] in
             guard let self else {
@@ -333,7 +327,6 @@ public final class StageRuntime<Definition: Stage> {
             slots: services.filter { required.contains($0.key) },
             unique: catalog.definitions.filter { required.contains($0.key) && $0.value.scope == .unique },
             fallbackResolve: { [weak self] key in
-                // Enables @OptionalInjected to resolve registered services without requiring upfront declaration.
                 self?.ensureSlotForDependency(key, session: session)
             }
         )

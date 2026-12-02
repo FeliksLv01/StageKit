@@ -2,20 +2,21 @@
 
 [![Swift](https://img.shields.io/badge/Swift-6.4-orange.svg?style=flat-square)](https://swift.org)
 [![Platform](https://img.shields.io/badge/Platform-iOS%2015%2B-blue.svg?style=flat-square)](https://developer.apple.com)
+[![DocC](https://img.shields.io/badge/Docs-DocC-purple.svg?style=flat-square)](https://felikslv01.github.io/StageKit/documentation/stagekit/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg?style=flat-square)](LICENSE)
 
-**English** | [中文](README_CN.md)
+**English** | [中文](README_CN.md) | [API & Architecture Docs (DocC)](https://felikslv01.github.io/StageKit/documentation/stagekit/)
 
-A macro-powered, high-performance **infinite-feed & multi-layer stage component container** for Swift and UIKit — built for live rooms, short-video feeds, voice rooms, and interactive media stages.
+A macro-powered, high-performance **UIKit componentization & infinite-feed container framework** — built for live rooms, short-video feeds, voice rooms, and complex interactive screens.
 
 ---
 
 ## Why StageKit?
 
-- **O(N) Flat Pure-Frame Layout Engine (`LayoutEngine`)**: `VStack`, `HStack`, `ZStack`, and `Spacer` are pure value-type nodes. Zero `UIStackView`, zero global Auto Layout constraint solver — all component views live flat on `StageCanvas`.
-- **Self-Declaring Components + Skeleton Anchors (`Anchor`)**: Your VC/definition only declares a semantic anchor skeleton (`stage`, `topBar`, `bottomBar`, `trailingOverlay`). Business components self-declare their anchor, order, visibility, and sizing via `layoutContribution(for:)`, while explicit layouts or server-driven JSON (`Codable` `LayoutNode`) override them seamlessly.
+- **Pluggable `StageLayout` (Zero Layout Lock-In)**: `StageCanvas` mounts all active component views flat in z-order and delegates positioning to a swappable `StageLayout`. Choose **flat native `UILayoutGuide` + Auto Layout / SnapKit** (automatic multi-line text resizing, `keyboardLayoutGuide`, RTL, cross-component relative constraints) or **pure `CGRect` Frame / PinLayout / Yoga** in `layoutSubviews` — with zero `UIStackView` and zero wrapper views.
+- **Business-Data-Driven & Hot-Swappable**: Layouts read `context.state` on every `apply` and can subscribe to `context.dataBoard` for high-frequency local signals (e.g. keyboard offset, clean-screen mode, server JSON specs). Swapping `canvas.layout` at runtime reuses all active component instances and `UIView`s.
 - **Type-Safe `DataBoard` & Protocol Messaging**: Reactive KV bus with optional value caching + zero-runtime-hack `context.component(conformingTo:)` / `components(conformingTo:)` for decoupled component communication.
-- **Macro-Validated Scoped DI**: `@Injected` (non-optional for required, optional type for weak dependencies), service-to-service factory DI (`register { resolver in ... }`), and 4 scopes (`.unique`, `.shared`, `.cached`, `.runtime`).
+- **Lazy, Macro-Validated Scoped DI**: `@Injected` (lazy by default; non-optional for required, optional types for weak dependencies), service-to-service factory DI (`register { resolver in ... }`), and 4 scopes (`.unique`, `.shared`, `.cached`, `.runtime`).
 - **Infinite-Feed Lifecycle & Resource Handoff**: Built-in `Visibility` (`.offScreen` / `.onScreen` / `.willCenter` / `.centered`) and TTL-guarded `HandoffPool` for seamless preview-to-fullscreen player transfers.
 
 ---
@@ -24,23 +25,20 @@ A macro-powered, high-performance **infinite-feed & multi-layer stage component 
 
 ```mermaid
 flowchart LR
-    State["State + SessionID"] --> Skeleton["Stage.layout(for:)\n(Skeleton Anchors or JSON)"]
-    Skeleton --> Resolve["Anchor Expansion\n(Self-Declaring Contributions)"]
-    Resolve --> Runtime["StageRuntime\n(Reuse · Scoped DI · DataBoard · Visibility)"]
-    Runtime --> Canvas["StageCanvas / StageViewController"]
-    Canvas --> Engine["LayoutEngine\n(O(N) Measure -> Place)"]
-    Engine --> Views["Flat UIView Subviews\n(Direct CGRect)"]
+    State["State + SessionID"] --> Stage["Stage\n(Registry & Active Selection)"]
+    Stage --> Runtime["StageRuntime\n(Reuse · Scoped DI · DataBoard · Visibility)"]
+    Runtime --> Canvas["StageCanvas / StageViewController\n(Flat UIView Subviews)"]
+    Canvas --> Layout["StageLayout\n(Auto Layout / SnapKit / Pure Frame / Yoga)"]
 ```
 
 | Responsibility | Type |
 | :--- | :--- |
-| Component lifecycle, self-declared placement & lazy views | `Component`, `@Component`, `LayoutContribution` |
-| Stage registration, service setup & skeleton/JSON layout | `Stage`, `ComponentRegistry` |
-| Pure, serializable declarative layout tree & anchors | `LayoutNode`, `@LayoutBuilder`, `Anchor` |
-| O(N) two-pass pure-frame layout solver | `LayoutEngine`, `ProposedSize` |
+| Component lifecycle, self-declared activation & lazy views | `Component`, `@Component` |
+| Component & service registration, optional z-order selector | `Stage`, `ComponentRegistry`, `@ComponentListBuilder` |
+| Pluggable layout strategy & `UILayoutGuide` context | `StageLayout`, `StageLayoutContext`, `AnchorID` |
 | Flat UIKit canvas & automatic VC lifecycle forwarding | `StageCanvas`, `StageViewController` |
-| Type-safe reactive KV bus & TTL resource handoff | `DataBoard`, `DataKey`, `HandoffPool` |
-| Scoped services, service-to-service DI & injection | `Service`, `Services`, `@Injected` |
+| Type-safe reactive KV bus & TTL resource handoff | `DataBoard`, `DataKey`, `DataSubscription`, `HandoffPool` |
+| Scoped services, service-to-service DI & lazy injection | `Service`, `Services`, `@Injected` |
 | Diffing, reuse, visibility & session orchestration | `StageRuntime`, `Visibility` |
 
 ---
@@ -71,7 +69,7 @@ targets: [
 ]
 ```
 
-> **Note**: If your target does not enable `.defaultIsolation(MainActor.self)`, annotate your components and stage definitions with `@MainActor`.
+> **Note**: If your target does not enable `.defaultIsolation(MainActor.self)`, annotate your components and `Stage` types with `@MainActor`.
 
 ---
 
@@ -86,41 +84,23 @@ struct RoomState {
     let isLinked: Bool
 }
 
-extension AnchorID {
-    static let content: AnchorID = "content"
-}
-
 @Component
 final class RoomTitleComponent {
-    private lazy var label = UILabel()
-
-    static func layoutContribution(for state: RoomState) -> LayoutContribution? {
-        LayoutContribution(in: .content, order: 0, node: node())
-    }
+    lazy var view = UILabel()
 
     func update(_ state: RoomState) {
-        label.text = state.title
+        view.text = state.title
     }
-
-    func makeView() -> UILabel { label }
 }
 
 @Component
 final class MicPanelComponent {
     typealias State = RoomState
+    lazy var view = UILabel()
 
-    private lazy var label: UILabel = {
-        let label = UILabel()
-        label.text = "On Mic"
-        return label
-    }()
-
-    static func layoutContribution(for state: RoomState) -> LayoutContribution? {
-        guard state.isLinked else { return nil }
-        return LayoutContribution(in: .content, order: 1, node: node())
+    static func isActive(for state: RoomState) -> Bool {
+        state.isLinked
     }
-
-    func makeView() -> UILabel { label }
 }
 
 struct RoomStage: Stage {
@@ -131,23 +111,48 @@ struct RoomStage: Stage {
         registry.register(RoomTitleComponent.self)
         registry.register(MicPanelComponent.self)
     }
+}
 
-    static func layout(for state: RoomState) -> LayoutNode {
-        Anchor(.content, layout: .vStack(alignment: .leading, spacing: 8))
-            .padding(16)
-            .safeArea()
+final class RoomLayout: StageLayout {
+    private var rules: [NSLayoutConstraint] = []
+
+    func update(in ctx: StageLayoutContext<RoomState>) {
+        NSLayoutConstraint.deactivate(rules)
+        rules.removeAll()
+        let safe = ctx.canvas.safeAreaLayoutGuide
+        if let title = ctx.view(for: RoomTitleComponent.self) {
+            title.translatesAutoresizingMaskIntoConstraints = false
+            rules += [
+                title.topAnchor.constraint(equalTo: safe.topAnchor, constant: 16),
+                title.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+                title.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            ]
+        }
+        if let mic = ctx.view(for: MicPanelComponent.self), let title = ctx.view(for: RoomTitleComponent.self) {
+            mic.translatesAutoresizingMaskIntoConstraints = false
+            rules += [
+                mic.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8),
+                mic.leadingAnchor.constraint(equalTo: title.leadingAnchor),
+                mic.trailingAnchor.constraint(equalTo: title.trailingAnchor),
+            ]
+        }
+        NSLayoutConstraint.activate(rules)
+    }
+
+    func teardown(in ctx: StageLayoutContext<RoomState>) {
+        NSLayoutConstraint.deactivate(rules)
+        rules.removeAll()
     }
 }
 
 // Host with zero lifecycle boilerplate:
 let runtime = try StageRuntime(RoomStage())
-let viewController = StageViewController(runtime: runtime)
+let viewController = StageViewController(runtime: runtime, layout: RoomLayout())
 try runtime.apply(RoomState(title: "Evening Live", isLinked: true), session: "room-1")
 ```
 
+- Prefer pure Frame / PinLayout / Yoga? Implement `layoutSubviews(in:)` on your `StageLayout` instead of `update(in:)`.
 - `registerComponents(in:)` supports conditional registration (`if` / `#if DEBUG` / feature flags) and modular extensions on `ComponentRegistry`.
-- When `layoutContribution(for:)` returns `nil`, the component is **not even instantiated**.
-- Returning an explicit `LayoutNode` tree (local DSL or decoded from JSON) overrides anchor self-declarations automatically.
 
 ---
 
@@ -174,14 +179,13 @@ extension Services {
 | :--- | :--- | :--- |
 | `.unique` | One instance per injected property per binding; stopped on `unbind`. | Preview countdown timer |
 | `.shared` *(default)* | Shared within the active session while any mounted component declares it. | Gift event bus |
-| `.cached` | Retained across layout changes until session switch or `runtime.close()`. | Room chat client |
+| `.cached` | Retained across updates until session switch or `runtime.close()`. | Room chat client |
 | `.runtime` | Retained across session switches for the entire `StageRuntime` lifetime. | Media player pool / IM socket |
 
 - `@Injected` is **lazy by default** — services are not instantiated during `init()` or `bind(_:)`, only on first property read.
-- Declare an optional property (`@Injected(\.analytics) private var analytics: (any Analytics)?` or `@Injected private var analytics: (any Analytics)?`) for feature-flagged services that resolve to `nil` when unregistered.
-- **Coexisting with [Factory](https://github.com/hmlongco/Factory)**: `Factory` manages app-wide singletons while `StageKit` manages session/component-scoped services. Bridge app-level dependencies inside `autoRegister(in:)` (so component files only `import StageKit`), or qualify `@Factory.Injected` and `@StageKit.Injected` when importing both in the same file (`@Component` ignores non-`StageKit` attributes).
-- Use `context.dataBoard.send(true, for: .liveShouldMute, cache: true)` and `context.dataBoard.subscribe(to: .liveShouldMute)` for type-safe reactive messaging without coupling views to your view controller.
-- Use `context.component(conformingTo: (any SomeProtocol).self)` for direct, type-safe component-to-component protocol lookups.
+- Declare an optional property (`@Injected(\.analytics) private var analytics: (any Analytics)?`) for feature-flagged services that resolve to `nil` when unregistered.
+- **Coexisting with [Factory](https://github.com/hmlongco/Factory)**: Bridge app-level dependencies inside `autoRegister(in:)` (so component files only `import StageKit`), or qualify `@Factory.Injected` and `@StageKit.Injected` when importing both in the same file.
+- Use `context.dataBoard.send(true, for: .liveShouldMute, cache: true)` and `context.component(conformingTo:)` for decoupled communication.
 
 ---
 
@@ -189,9 +193,9 @@ extension Services {
 
 Open [Demo/LiveRoomDemo.xcodeproj](Demo/LiveRoomDemo.xcodeproj), select the `LiveRoomDemo` scheme on an iOS Simulator, and tap **直播**:
 
-- **Zero-Component Skeleton**: [LiveRoomDefinition.swift](Demo/Sources/LiveRoom/Layout/LiveRoomDefinition.swift) declares only semantic `Anchor`s; every component self-declares its placement.
+- **Dual Pluggable Layouts (Frame & SnapKit)**: [RoomLayoutInfo.swift](Demo/Sources/LiveRoom/Layout/RoomLayoutInfo.swift) ships both `LiveRoomFrameLayout` (default, pure `CGRect` with zero canvas constraints) and `LiveRoomSnapKitLayout` (flat `UILayoutGuide` + SnapKit). Hot-swap between them at runtime from the overflow menu without recreating a single view.
 - **Preview -> Fullscreen Handoff**: Seamless player and view reuse across controllers sharing one `StageRuntime`.
-- **JSON Dynamic Layout**: Enable **DynamicLayout** in the overflow menu to decode a `LayoutNode` JSON tree that overrides the skeleton, repositions the mic bar, and resizes an overlay widget.
+- **Business-Data-Driven Dynamic Layout**: Enable **DynamicLayout** in the overflow menu to decode a JSON layout spec that repositions the mic bar and dynamically inserts, moves, and resizes an overlay widget.
 
 ---
 

@@ -84,9 +84,7 @@ private final class AudioComponent: AudioSource, BroadcastListener {
     var visibilities: [Visibility] = []
     private var subscriptions: Set<DataSubscription> = []
 
-    static func layoutContribution(for state: ArchState) -> LayoutContribution? {
-        LayoutContribution(in: "top", order: 0, node: node())
-    }
+    static func isActive(for state: ArchState) -> Bool { true }
 
     func bind(_ context: Context<ArchState>) {
         #expect(dependent.resolvedTag == "base")
@@ -109,7 +107,7 @@ private final class AudioComponent: AudioSource, BroadcastListener {
 
     var hasOptionalFeature: Bool { optionalFeature?.enabled == true && optionalByType?.enabled == true }
 
-    func makeView() -> DummyView { DummyView() }
+    var view: DummyView { DummyView() }
 }
 
 @MainActor
@@ -124,9 +122,8 @@ private final class OverlayPeerComponent: BroadcastListener {
         Self.initCount += 1
     }
 
-    static func layoutContribution(for state: ArchState) -> LayoutContribution? {
-        guard state.showOptionalComponent else { return nil }
-        return LayoutContribution(in: "top", order: 1, node: node())
+    static func isActive(for state: ArchState) -> Bool {
+        state.showOptionalComponent
     }
 
     func bind(_ context: Context<ArchState>) {
@@ -137,7 +134,7 @@ private final class OverlayPeerComponent: BroadcastListener {
         receivedPings.append(value)
     }
 
-    func makeView() -> DummyView { DummyView() }
+    var view: DummyView { DummyView() }
 }
 
 @MainActor
@@ -163,14 +160,8 @@ private struct ArchPage: Stage {
         }
     }
 
-    static func layout(for state: ArchState) -> LayoutNode {
-        if state.useExplicitOverride {
-            // Explicit layout overrides anchor self-declarations.
-            return AudioComponent.node()
-        }
-        return VStack {
-            Anchor("top", layout: .vStack(spacing: 8))
-        }
+    static func components(for state: ArchState) -> [ComponentID]? {
+        state.useExplicitOverride ? [AudioComponent.id] : nil
     }
 }
 

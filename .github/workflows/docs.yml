@@ -1,0 +1,66 @@
+name: Build & Deploy DocC
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build DocC Archive
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build DocC documentation
+        run: |
+          xcodebuild docbuild \
+            -scheme StageKit \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath .build/docc-derived
+
+          ARCHIVE=$(find .build/docc-derived -name "StageKit.doccarchive" | head -n 1)
+          xcrun docc process-archive transform-for-static-hosting "$ARCHIVE" \
+            --output-path ./docs-site \
+            --hosting-base-path StageKit
+
+          cat > ./docs-site/index.html <<'HTML'
+          <!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta http-equiv="refresh" content="0; url=documentation/stagekit/">
+            <title>StageKit Documentation</title>
+          </head>
+          <body>
+            <p>Redirecting to <a href="documentation/stagekit/">StageKit Documentation</a>...</p>
+          </body>
+          </html>
+          HTML
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./docs-site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

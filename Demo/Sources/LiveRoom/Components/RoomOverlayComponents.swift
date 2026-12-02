@@ -4,23 +4,15 @@ import UIKit
 
 @Component("room-event")
 final class RoomEventWidgetComponent {
-    private lazy var view = RoomEventWidgetView()
+    lazy var view = RoomEventWidgetView()
 
-    static func layoutContribution(for state: RoomState) -> LayoutContribution? {
-        guard state.mode == .full else { return nil }
-        return LayoutContribution(
-            in: .trailingOverlay,
-            node: node()
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                .offset(x: -14, y: -24)
-        )
+    static func isActive(for state: RoomState) -> Bool {
+        state.mode == .full
     }
 
     func update(_ state: RoomState) {
         view.update(state.room.kind)
     }
-
-    func makeView() -> RoomEventWidgetView { view }
 }
 
 final class RoomEventWidgetView: UIButton {
@@ -68,15 +60,11 @@ final class RoomEventWidgetView: UIButton {
 @Component
 final class GiftEffectComponent {
     @Injected(\.roomGifting) private var gifts
-    private lazy var view = PackedAlphaGiftView()
+    lazy var view = PackedAlphaGiftView()
     private var giftSubscription: AnyCancellable?
 
-    static func layoutContribution(for state: RoomState) -> LayoutContribution? {
-        guard state.mode == .full else { return nil }
-        return LayoutContribution(
-            in: .giftOverlay,
-            node: node().frame(relativeWidth: 0.88, maxWidth: 354, aspectRatio: 1)
-        )
+    static func isActive(for state: RoomState) -> Bool {
+        state.mode == .full
     }
 
     func bind(_ context: Context<RoomState>) {
@@ -92,6 +80,4 @@ final class GiftEffectComponent {
         giftSubscription = nil
         view.stop()
     }
-
-    func makeView() -> PackedAlphaGiftView { view }
 }

@@ -8,9 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Renamed to `StageKit`**: Unified package, macros, and API naming (`@Component`, `@Injected`, `StageRuntime`, `StageCanvas`, `StageViewController`, `LayoutNode`, `LayoutEngine`).
-- **O(N) Flat Pure-Frame Layout Engine (`LayoutEngine`)**: Two-pass (`measure` -> `place`) declarative layout solver with zero `UIStackView` or global Auto Layout overhead.
-- **Anchor Skeleton & Self-Declaring Components**: `Anchor` + `LayoutContribution` decouple view controllers and layout skeletons from concrete business components, while explicit layouts or `Codable` JSON trees override them seamlessly.
+- **Renamed to `StageKit`**: Unified package, macros, and unprefixed Swift API (`@Component`, `@Injected`, `StageRuntime`, `StageCanvas`, `StageViewController`, `StageLayout`).
+- **Pluggable `StageLayout` Architecture**: Flat `StageCanvas` hosting with `StageLayout` + `StageLayoutContext` (`UILayoutGuide` anchors, `state`, and `dataBoard`), supporting flat Auto Layout / SnapKit, pure `CGRect` Frame / PinLayout / Yoga, and runtime hot-swapping without recreating views.
+- **DocC Documentation & GitHub Pages Workflow**: Added `StageKit.docc` catalog with architecture articles and `.github/workflows/docs.yml` for automated static DocC deployment.
 - **Type-Safe `DataBoard` & Protocol Messaging**: Session-scoped reactive KV bus with optional value caching and `context.component(conformingTo:)` / `components(conformingTo:)`.
 - **Upgraded Service DI**: Added `.runtime` cross-session scope, service-to-service factory DI (`register { resolver in ... }`), and optional-type `@Injected` support.
 - **Infinite-Feed Visibility & Resource Handoff**: Added `Visibility` (`.offScreen`, `.onScreen`, `.willCenter`, `.centered`) and TTL-guarded `HandoffPool`.

@@ -33,7 +33,7 @@ private extension Services {
 private final class IMCounterComponent {
     typealias State = Selection
     @Injected(\.primaryCounter) private var counter
-    func makeView() -> ProbeView { ProbeView { self.counter } }
+    var view: ProbeView { ProbeView { self.counter } }
 }
 
 @MainActor
@@ -41,7 +41,7 @@ private final class IMCounterComponent {
 private final class Second {
     typealias State = Selection
     @Injected private var counter: any Counting
-    func makeView() -> ProbeView { ProbeView { self.counter } }
+    var view: ProbeView { ProbeView { self.counter } }
 }
 
 @MainActor
@@ -54,7 +54,7 @@ private final class Secondary {
         #expect(context.service(\.primaryCounter) == nil)
     }
 
-    func makeView() -> ProbeView { ProbeView { self.counter } }
+    var view: ProbeView { ProbeView { self.counter } }
 }
 
 @MainActor
@@ -82,14 +82,14 @@ private struct ScopePage: Stage {
         if duplicate { counter.register { make() } }
     }
 
-    static func layout(for state: Selection) -> LayoutNode {
+    static func components(for state: Selection) -> [ComponentID]? {
         switch state {
-        case .first: IMCounterComponent.node()
-        case .second: Second.node()
-        case .both: VStack { IMCounterComponent.node(); Second.node() }
-        case .empty: .empty
-        case .namedPair: VStack { IMCounterComponent.node(); Secondary.node() }
-        case .secondary: Secondary.node()
+        case .first: [IMCounterComponent.id]
+        case .second: [Second.id]
+        case .both: [IMCounterComponent.id, Second.id]
+        case .empty: []
+        case .namedPair: [IMCounterComponent.id, Secondary.id]
+        case .secondary: [Secondary.id]
         }
     }
 }

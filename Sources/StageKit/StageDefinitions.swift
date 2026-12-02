@@ -5,7 +5,7 @@
 public macro Component(_ id: String? = nil, services: [Any.Type] = []) =
     #externalMacro(module: "StageKitMacros", type: "ComponentMacro")
 
-/// A stable identifier used by `StageRuntime` to match, diff, and reuse component instances across layouts.
+/// A stable identifier used by `StageRuntime` to match, diff, and reuse component instances across updates and sessions.
 public struct ComponentID: Hashable, Sendable, Codable, ExpressibleByStringLiteral {
     public let rawValue: String
 
@@ -54,7 +54,7 @@ public enum Visibility: Equatable, Hashable, Sendable {
     case centered
 }
 
-/// Contextual data passed to `Component.bind(_:)` when a component enters a layout or session.
+/// Contextual data passed to `Component.bind(_:)` when a component enters a stage or session.
 @MainActor
 public struct Context<State> {
     public let session: SessionID
@@ -73,7 +73,7 @@ public struct Context<State> {
         resolver.service(path)
     }
 
-    /// Returns the first active component conforming to `protocolType` (type-safe Swift replacement for ObjC `dataSourceForProtocol`).
+    /// Returns the first active component conforming to `protocolType`.
     public func component<P>(conformingTo protocolType: P.Type = P.self) -> P? {
         for instance in componentLookup() {
             if let match = instance as? P { return match }
@@ -81,13 +81,13 @@ public struct Context<State> {
         return nil
     }
 
-    /// Returns all active components conforming to `protocolType` (type-safe Swift replacement for ObjC `messageSenderForProtocol`).
+    /// Returns all active components conforming to `protocolType` in declaration order.
     public func components<P>(conformingTo protocolType: P.Type = P.self) -> [P] {
         componentLookup().compactMap { $0 as? P }
     }
 }
 
-/// A self-contained UI unit managed by `StageRuntime` and laid out by `StageCanvas`.
+/// A self-contained UI unit managed by `StageRuntime` and positioned by a `StageLayout`.
 @MainActor
 public protocol Component: AnyObject {
     associatedtype State
@@ -100,21 +100,21 @@ public protocol Component: AnyObject {
 
     init()
 
-    /// Optional self-declared layout placement into a named `Anchor` in the page skeleton.
-    /// Return `nil` when this component should not appear for `state` (or when placed explicitly by a layout).
-    static func layoutContribution(for state: State) -> LayoutContribution?
+    /// Determines whether this component should be active for `state` when the `Stage` uses
+    /// self-declared activation (returns `true` by default). Components returning `false` are never instantiated.
+    static func isActive(for state: State) -> Bool
 
     /// Called when the component is first activated in a session or re-bound to a new session.
     func bind(_ context: Context<State>)
 
-    /// Called when the page state changes within the same session.
+    /// Called when the business state changes within the same session.
     func update(_ state: State)
 
-    /// Called before the component is removed from the layout or before switching sessions.
+    /// Called before the component is removed or before switching sessions.
     func unbind()
 
-    /// Lazily creates or returns the component's root view.
-    func makeView() -> Content
+    /// The component's root view (use `lazy var view = ...` so the view is created lazily on mount).
+    var view: Content { get }
 
     func willMount()
     func didMount()
@@ -135,7 +135,7 @@ public extension Component {
     static var serviceDependencies: [ServiceDependency] { [] }
     var serviceInjections: [any ServiceInjection] { [] }
 
-    static func layoutContribution(for state: State) -> LayoutContribution? { nil }
+    static func isActive(for state: State) -> Bool { true }
 
     func bind(_ context: Context<State>) {
         update(context.state)
@@ -160,7 +160,7 @@ public extension Component {
 public struct ComponentRegistration<State, Content> {
     let id: ComponentID
     let requiredServices: [ServiceDependency]
-    let layoutContribution: @MainActor (State) -> LayoutContribution?
+    let isActive: @MainActor (State) -> Bool
     let make: @MainActor () -> ActiveComponent<State, Content>
 
     @MainActor
@@ -176,9 +176,7 @@ public struct ComponentRegistration<State, Content> {
     ) where C.State == State {
         id = type.id
         requiredServices = type.requiredServices.map(ServiceDependency.init) + type.serviceDependencies
-        layoutContribution = { state in
-            type.layoutContribution(for: state)
-        }
+        isActive = { state in type.isActive(for: state) }
         make = {
             let component = C()
             return ActiveComponent(
@@ -189,7 +187,7 @@ public struct ComponentRegistration<State, Content> {
                 update: component.update,
                 unbind: component.unbind,
                 makeView: {
-                    let view = component.makeView()
+                    let view = component.view
                     return (view, content(view))
                 },
                 willMount: component.willMount,
@@ -230,7 +228,7 @@ struct ActiveComponent<State, Content> {
     var view: (original: Any, content: Content)?
 }
 
-/// Mutable registry passed to `Stage.registerComponents(in:)` for modular component registration.
+/// Mutable registry passed to `Stage.registerComponents(in:)` for modular and conditional registration.
 @MainActor
 public final class ComponentRegistry<State, Content> {
     var registrations: [ComponentRegistration<State, Content>] = []
@@ -250,26 +248,29 @@ public final class ComponentRegistry<State, Content> {
     }
 }
 
-/// Defines a page's available components, scoped services, and declarative layout skeleton or tree.
+/// Defines a stage's available components, scoped services, and optional active component selector.
 @MainActor
 public protocol Stage {
     associatedtype State
     associatedtype Content
 
-    /// Convenience alias for this page's component registry.
+    /// Convenience alias for this stage's component registry.
     typealias Registry = ComponentRegistry<State, Content>
 
-    /// Registers components available to this page. Supports modular grouping and conditional registration.
+    /// Registers components available to this stage in back-to-front z-order.
+    /// Supports modular extensions and conditional registration (`if`, `#if DEBUG`, feature flags).
     func registerComponents(in registry: ComponentRegistry<State, Content>)
 
-    /// Registers scoped services available to components in this page.
+    /// Registers scoped services available to components in this stage.
     func autoRegister(in services: Services)
 
-    /// Produces the declarative layout tree (or anchor skeleton) for the given `state`.
-    static func layout(for state: State) throws -> LayoutNode
+    /// Optionally returns an explicit list of active component IDs (in z-order) for `state`.
+    /// Return `nil` (the default) to let each registered component self-declare activation via `Component.isActive(for:)`.
+    static func components(for state: State) throws -> [ComponentID]?
 }
 
 public extension Stage {
     func registerComponents(in registry: ComponentRegistry<State, Content>) {}
     func autoRegister(in services: Services) {}
+    static func components(for state: State) throws -> [ComponentID]? { nil }
 }

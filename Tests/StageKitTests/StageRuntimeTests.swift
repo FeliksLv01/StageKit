@@ -46,7 +46,7 @@ private final class MainComponent {
 
     func update(_ state: ScreenState) { History.events.append("main.update") }
     func unbind() { History.events.append("main.unbind") }
-    func makeView() -> TestView { TestView() }
+    var view: TestView { TestView() }
 }
 
 @MainActor
@@ -59,14 +59,14 @@ private final class GuestComponent {
     }
 
     func unbind() { History.events.append("guest.unbind") }
-    func makeView() -> TestView { TestView() }
+    var view: TestView { TestView() }
 }
 
 @MainActor
 @Component("missing", services: [MissingService.self])
 private final class UnconfiguredComponent {
     typealias State = ScreenState
-    func makeView() -> TestView { TestView() }
+    var view: TestView { TestView() }
 }
 
 @MainActor
@@ -85,30 +85,24 @@ private struct TestPage: Stage {
         services.service((any Playing).self).register { Playback() }.scope(.shared)
     }
 
-    @LayoutBuilder
-    static func layout(for state: ScreenState) -> LayoutNode {
+    @ComponentListBuilder
+    static func components(for state: ScreenState) -> [ComponentID]? {
         switch state {
         case .empty:
-            LayoutNode.empty
+            []
         case .collapsed, .expanded:
-            VStack {
-                MainComponent.node()
-                if state == .expanded {
-                    GuestComponent.node()
-                }
+            MainComponent.id
+            if state == .expanded {
+                GuestComponent.id
             }
         case .moved:
-            ZStack {
-                MainComponent.node()
-            }
+            MainComponent.id
         case .duplicate:
-            VStack {
-                for _ in 0..<2 {
-                    MainComponent.node()
-                }
+            for _ in 0..<2 {
+                MainComponent.id
             }
         case .missingDependency:
-            UnconfiguredComponent.node()
+            UnconfiguredComponent.id
         }
     }
 }
@@ -168,13 +162,11 @@ struct StageRuntimeTests {
     }
 
     @Test
-    func typedNodeAndDynamicIDResolveTheSameMountedView() throws {
+    func typedComponentAndDynamicIDResolveTheSameMountedView() throws {
         let runtime = try StageRuntime(TestPage())
         try runtime.apply(.collapsed, session: "A")
-        let native = MainComponent.node()
-        let decoded = LayoutNode.component("main")
         let view = try #require(runtime.view(for: MainComponent.self))
-        #expect(native == decoded)
+        #expect(MainComponent.id == ComponentID("main"))
         #expect(runtime.view(for: ComponentID("main")) === view)
         #expect(runtime.view(for: GuestComponent.self) == nil)
     }
@@ -219,13 +211,11 @@ struct StageRuntimeTests {
                 services.service((any Playing).self).register { Playback() }.scope(.shared)
             }
 
-            @LayoutBuilder
-            static func layout(for state: ScreenState) -> LayoutNode {
-                VStack {
-                    MainComponent.node()
-                    if state == .expanded {
-                        GuestComponent.node()
-                    }
+            @ComponentListBuilder
+            static func components(for state: ScreenState) -> [ComponentID]? {
+                MainComponent.id
+                if state == .expanded {
+                    GuestComponent.id
                 }
             }
         }

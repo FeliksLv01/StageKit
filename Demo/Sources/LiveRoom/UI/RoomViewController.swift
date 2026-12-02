@@ -179,6 +179,7 @@ final class RoomViewController: UIViewController {
         背景视图  \(playback.backdropID)
         播放资源  \(playback.id)
         底栏组件  \(toolbarComponentID?.rawValue ?? "—")
+        布局模式  \(canvas.layoutMode.rawValue)
         \(playback.status)
 
         \(latestEvent)
@@ -271,11 +272,19 @@ final class RoomViewController: UIViewController {
             UIAction(title: "输入视频地址", image: UIImage(systemName: "link")) { [weak self] _ in self?.editMediaURL() },
             menuAction("使用默认背景", symbol: "photo", id: "room.default-media", action: .media(nil)),
         ])
+        let switchEngine = UIAction(
+            title: canvas.layoutMode == .frame ? "切换为 SnapKit 布局" : "切换为 Frame 布局",
+            image: UIImage(systemName: "square.grid.2x2")
+        ) { [weak self] _ in
+            guard let self else { return }
+            canvas.layoutMode = canvas.layoutMode == .frame ? .snapKit : .frame
+            setEvent("已热切换为 \(canvas.layoutMode.rawValue) 布局 · 组件实例全部复用")
+        }
         let inspect = UIAction(title: "查看复用状态", image: UIImage(systemName: "waveform.path")) { [weak self] _ in
             guard let self else { return }
             inspector = showInfo(heading: "复用状态", detail: diagnostics, id: "room.diagnostics")
         }
-        return UIMenu(children: [UIMenu(options: .displayInline, children: options), media, inspect])
+        return UIMenu(children: [UIMenu(options: .displayInline, children: options), media, switchEngine, inspect])
     }
 
     private func menuAction(_ title: String, symbol: String, id: String, action: Action) -> UIAction {
