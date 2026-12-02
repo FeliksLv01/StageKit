@@ -4,7 +4,7 @@ Thank you for your interest in contributing to `StageKit`!
 
 ## Development Setup
 
-- macOS with Xcode 27+ (Swift 6.4 toolchain)
+- macOS with Swift 6.2+ toolchain
 - Run package tests:
   ```sh
   swift test

@@ -19,7 +19,7 @@ targets: [
 ]
 ```
 
-`StageKit` supports **iOS 15.0+** and Swift 6.4 (Xcode 27+). If your target does not enable `.defaultIsolation(MainActor.self)`, annotate your components and `Stage` types with `@MainActor`.
+`StageKit` supports **iOS 15.0+** and **Swift 6.2+**. If your target does not enable `.defaultIsolation(MainActor.self)`, annotate your components and `Stage` types with `@MainActor`.
 
 ## 1. Define Components
 

@@ -1,6 +1,6 @@
 # StageKit
 
-[![Swift](https://img.shields.io/badge/Swift-6.4-orange.svg?style=flat-square)](https://swift.org)
+[![Swift](https://img.shields.io/badge/Swift-6.2%2B-orange.svg?style=flat-square)](https://swift.org)
 [![Platform](https://img.shields.io/badge/Platform-iOS%2015%2B-blue.svg?style=flat-square)](https://developer.apple.com)
 [![DocC](https://img.shields.io/badge/Docs-DocC-purple.svg?style=flat-square)](https://felikslv01.github.io/StageKit/documentation/stagekit/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg?style=flat-square)](LICENSE)
@@ -47,7 +47,7 @@ flowchart LR
 
 | Requirement | Minimum Version |
 | :--- | :--- |
-| Swift | 6.4 (Xcode 27+) |
+| Swift | 6.2+ |
 | iOS | 15.0+ |
 
 ---

@@ -1,4 +1,4 @@
-// swift-tools-version: 6.4
+// swift-tools-version: 6.2
 import CompilerPluginSupport
 import PackageDescription
 
@@ -9,7 +9,7 @@ let package = Package(
         .library(name: "StageKit", targets: ["StageKit"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/swiftlang/swift-syntax.git", .upToNextMajor(from: "604.0.0")),
+        .package(url: "https://github.com/swiftlang/swift-syntax.git", "602.0.0"..<"605.0.0"),
     ],
     targets: [
         .macro(
