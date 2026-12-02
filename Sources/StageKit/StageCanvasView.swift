@@ -3,14 +3,13 @@ import UIKit
 
 public extension ComponentRegistry where Content == UIView {
     @_disfavoredOverload
-    func register<C: Component>(_ type: C.Type)
-    where C.State == State, C.Content: UIView {
+    func register<C: Component>(_ type: C.Type) where C.Content: UIView {
         registrations.append(.init(type, content: { $0 }))
     }
 }
 
 /// A flat UIKit canvas view that mounts `StageRuntime` components directly as subviews
-/// and delegates positioning to a pluggable `StageLayout` (Auto Layout, SnapKit, pure Frame, or Yoga).
+/// and delegates positioning to a pluggable `StageLayout` (Frame, SnapKit, Auto Layout, or Yoga).
 @MainActor
 open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UIView {
     private enum AppearanceState {
@@ -29,7 +28,7 @@ open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UI
 
     /// The active pluggable layout strategy. Replacing `layout` tears down the previous layout,
     /// prepares the new one, and reapplies it to all currently mounted views without recreating them.
-    public var layout: (any StageLayout<Definition.State>)? {
+    public var layout: (any StageLayout)? {
         didSet {
             guard oldValue !== layout else { return }
             if let oldValue {
@@ -53,7 +52,7 @@ open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UI
     private var appearance: AppearanceState = .disappeared
     private var isLayoutPrepared = false
 
-    public init(frame: CGRect = .zero, layout: (any StageLayout<Definition.State>)? = nil) {
+    public init(frame: CGRect = .zero, layout: (any StageLayout)? = nil) {
         self.layout = layout
         super.init(frame: frame)
         prepareLayoutIfNeeded()
@@ -74,7 +73,7 @@ open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UI
         }
     }
 
-    /// Attaches this canvas to `runtime`. Subsequent `runtime.apply` and `runtime.close` calls
+    /// Attaches this canvas to `runtime`. Subsequent `runtime.enter`, `reload`, and `close` calls
     /// automatically mount, reorder, invoke `layout.update(in:)`, and unmount component views.
     public func attach(to runtime: StageRuntime<Definition>) {
         if self.runtime !== runtime {
@@ -108,8 +107,7 @@ open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UI
 
     /// Registers a callback invoked whenever `component`'s view is mounted into this canvas
     /// (including when transferred back from another canvas).
-    public func onMount<C: Component>(_ component: C.Type, perform: @escaping (C.Content) -> Void)
-    where C.State == Definition.State {
+    public func onMount<C: Component>(_ component: C.Type, perform: @escaping (C.Content) -> Void) {
         mountActions[component.id] = { runtime in
             if let view = runtime.view(for: component) { perform(view) }
         }
@@ -123,8 +121,7 @@ open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UI
     }
 
     /// Typed convenience overload for `registerExternalContainer(_:for:)`.
-    public func registerExternalContainer<C: Component>(_ container: UIView, for component: C.Type)
-    where C.State == Definition.State {
+    public func registerExternalContainer<C: Component>(_ container: UIView, for component: C.Type) {
         registerExternalContainer(container, for: component.id)
     }
 
@@ -207,15 +204,14 @@ open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UI
         layout.prepare(in: makeLayoutContext())
     }
 
-    private func makeLayoutContext() -> StageLayoutContext<Definition.State> {
+    private func makeLayoutContext() -> StageLayoutContext {
         let insets = usesLayoutMarginsAsSafeArea ? layoutMargins : safeAreaInsets
-        let board = runtime?.dataBoard ?? DataBoard()
+        let currentStore = runtime?.store ?? Store()
         let activeIDs = mountedOrder.filter { mounted[$0]?.externalContainer == nil }
         return StageLayoutContext(
             canvas: self,
-            state: runtime?.state,
             componentIDs: activeIDs,
-            dataBoard: board,
+            store: currentStore,
             safeAreaInsets: insets,
             viewByID: { [weak self] id in
                 guard let entry = self?.mounted[id], entry.externalContainer == nil else { return nil }
@@ -292,7 +288,6 @@ open class StageCanvas<Definition: Stage>: UIView where Definition.Content == UI
 
         mountedOrder = ids
 
-        // Ensure canvas subview z-order strictly matches active component order.
         for (targetIndex, view) in canvasViewsInOrder.enumerated() {
             if subviews.indices.contains(targetIndex), subviews[targetIndex] === view {
                 continue
@@ -394,7 +389,7 @@ open class StageViewController<Definition: Stage>: UIViewController where Defini
 
     public init(
         runtime: StageRuntime<Definition>? = nil,
-        layout: (any StageLayout<Definition.State>)? = nil
+        layout: (any StageLayout)? = nil
     ) {
         canvas = StageCanvas<Definition>(layout: layout)
         super.init(nibName: nil, bundle: nil)
@@ -418,8 +413,7 @@ open class StageViewController<Definition: Stage>: UIViewController where Defini
     }
 
     /// Registers a mount callback on the underlying canvas.
-    public func onMount<C: Component>(_ component: C.Type, perform: @escaping (C.Content) -> Void)
-    where C.State == Definition.State {
+    public func onMount<C: Component>(_ component: C.Type, perform: @escaping (C.Content) -> Void) {
         canvas.onMount(component, perform: perform)
     }
 

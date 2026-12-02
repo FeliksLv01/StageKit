@@ -6,21 +6,37 @@ extension AnchorID {
     static let content: AnchorID = "content"
 }
 
+extension StoreKey where Value == RoomState {
+    static let roomState = StoreKey("room.state")
+}
+
+extension StoreKey where Value == [RoomMessage] {
+    static let chatMessages = StoreKey("room.chatMessages")
+}
+
+extension StoreKey where Value == Bool {
+    static let isLinked = StoreKey("room.isLinked")
+}
+
+extension StoreKey where Value == URL? {
+    static let mediaURL = StoreKey("room.mediaURL")
+}
+
 // MARK: - 1. Pure Frame Layout (Default — Zero Auto Layout Constraints on Canvas)
 
 /// High-performance pure-frame `StageLayout` for `LiveRoomDefinition`.
 /// Computes every component's `CGRect` directly inside `layoutSubviews(in:)` with zero constraint solving.
 @MainActor
 final class LiveRoomFrameLayout: StageLayout {
-    func update(in ctx: StageLayoutContext<RoomState>) {
+    func update(in ctx: StageLayoutContext) {
         // Ensure views are in frame-based mode (important when hot-swapping from SnapKit).
         for id in ctx.componentIDs {
             ctx.view(for: id)?.translatesAutoresizingMaskIntoConstraints = true
         }
     }
 
-    func layoutSubviews(in ctx: StageLayoutContext<RoomState>) {
-        guard let state = ctx.state else { return }
+    func layoutSubviews(in ctx: StageLayoutContext) {
+        guard let state = ctx.store[.roomState] else { return }
         let bounds = ctx.canvas.bounds
         guard bounds.width > 0, bounds.height > 0 else { return }
 
@@ -176,7 +192,7 @@ final class LiveRoomFrameLayout: StageLayout {
 /// with zero `UIStackView`s and seamless runtime hot-swapping.
 @MainActor
 final class LiveRoomSnapKitLayout: StageLayout {
-    func prepare(in ctx: StageLayoutContext<RoomState>) {
+    func prepare(in ctx: StageLayoutContext) {
         let content = ctx.guide(for: .content)
         content.snp.remakeConstraints { make in
             make.top.equalTo(ctx.canvas.layoutMarginsGuide).offset(6)
@@ -186,8 +202,8 @@ final class LiveRoomSnapKitLayout: StageLayout {
         }
     }
 
-    func update(in ctx: StageLayoutContext<RoomState>) {
-        guard let state = ctx.state else { return }
+    func update(in ctx: StageLayoutContext) {
+        guard let state = ctx.store[.roomState] else { return }
         let canvas = ctx.canvas
         let content = ctx.guide(for: .content)
 
@@ -314,7 +330,7 @@ final class LiveRoomSnapKitLayout: StageLayout {
         }
     }
 
-    func teardown(in ctx: StageLayoutContext<RoomState>) {
+    func teardown(in ctx: StageLayoutContext) {
         ctx.guide(for: .content).snp.removeConstraints()
         for id in ctx.componentIDs {
             ctx.view(for: id)?.snp.removeConstraints()

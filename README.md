@@ -14,8 +14,8 @@ A macro-powered, high-performance **UIKit componentization & infinite-feed conta
 ## Why StageKit?
 
 - **Pluggable `StageLayout` (Zero Layout Lock-In)**: `StageCanvas` mounts all active component views flat in z-order and delegates positioning to a swappable `StageLayout`. Choose **flat native `UILayoutGuide` + Auto Layout / SnapKit** (automatic multi-line text resizing, `keyboardLayoutGuide`, RTL, cross-component relative constraints) or **pure `CGRect` Frame / PinLayout / Yoga** in `layoutSubviews` — with zero `UIStackView` and zero wrapper views.
-- **Business-Data-Driven & Hot-Swappable**: Layouts read `context.state` on every `apply` and can subscribe to `context.dataBoard` for high-frequency local signals (e.g. keyboard offset, clean-screen mode, server JSON specs). Swapping `canvas.layout` at runtime reuses all active component instances and `UIView`s.
-- **Type-Safe `DataBoard` & Protocol Messaging**: Reactive KV bus with optional value caching + zero-runtime-hack `context.component(conformingTo:)` / `components(conformingTo:)` for decoupled component communication.
+- **Business-Data-Driven & Hot-Swappable**: Layouts read `context.store` and subscribe to Combine publishers for high-frequency local signals (e.g. keyboard offset, clean-screen mode, server JSON specs). Swapping `canvas.layout` at runtime reuses all active component instances and `UIView`s.
+- **Combine-Backed `Store` & Zero Global `State` Coupling**: Components are decoupled from any monolithic page state — subscribe only to the `StoreKey`s or `Service`s you care about via standard Combine `AnyCancellable`, plus zero-runtime-hack `context.component(conformingTo:)` lookups.
 - **Lazy, Macro-Validated Scoped DI**: `@Injected` (lazy by default; non-optional for required, optional types for weak dependencies), service-to-service factory DI (`register { resolver in ... }`), and 4 scopes (`.unique`, `.shared`, `.cached`, `.runtime`).
 - **Infinite-Feed Lifecycle & Resource Handoff**: Built-in `Visibility` (`.offScreen` / `.onScreen` / `.willCenter` / `.centered`) and TTL-guarded `HandoffPool` for seamless preview-to-fullscreen player transfers.
 
@@ -25,8 +25,8 @@ A macro-powered, high-performance **UIKit componentization & infinite-feed conta
 
 ```mermaid
 flowchart LR
-    State["State + SessionID"] --> Stage["Stage\n(Registry & Active Selection)"]
-    Stage --> Runtime["StageRuntime\n(Reuse · Scoped DI · DataBoard · Visibility)"]
+    Session["SessionID + Store"] --> Stage["Stage\n(Registry & Active Selection)"]
+    Stage --> Runtime["StageRuntime\n(Reuse · Scoped DI · Combine Store · Visibility)"]
     Runtime --> Canvas["StageCanvas / StageViewController\n(Flat UIView Subviews)"]
     Canvas --> Layout["StageLayout\n(Auto Layout / SnapKit / Pure Frame / Yoga)"]
 ```
@@ -37,7 +37,7 @@ flowchart LR
 | Component & service registration, optional z-order selector | `Stage`, `ComponentRegistry`, `@ComponentListBuilder` |
 | Pluggable layout strategy & `UILayoutGuide` context | `StageLayout`, `StageLayoutContext`, `AnchorID` |
 | Flat UIKit canvas & automatic VC lifecycle forwarding | `StageCanvas`, `StageViewController` |
-| Type-safe reactive KV bus & TTL resource handoff | `DataBoard`, `DataKey`, `DataSubscription`, `HandoffPool` |
+| Combine-backed reactive KV store & TTL resource handoff | `Store`, `StoreKey`, `HandoffPool` |
 | Scoped services, service-to-service DI & lazy injection | `Service`, `Services`, `@Injected` |
 | Diffing, reuse, visibility & session orchestration | `StageRuntime`, `Visibility` |
 
@@ -76,35 +76,42 @@ targets: [
 ## Quick Start
 
 ```swift
+import Combine
 import StageKit
 import UIKit
 
-struct RoomState {
-    let title: String
-    let isLinked: Bool
+extension StoreKey where Value == String {
+    static let roomTitle = StoreKey("room.title")
+}
+
+extension StoreKey where Value == Bool {
+    static let isLinked = StoreKey("room.isLinked")
 }
 
 @Component
 final class RoomTitleComponent {
     lazy var view = UILabel()
+    private var cancellables: Set<AnyCancellable> = []
 
-    func update(_ state: RoomState) {
-        view.text = state.title
+    func bind(_ context: Context) {
+        context.store.subscribe(to: .roomTitle, replayCached: true) { [weak self] title in
+            self?.view.text = title
+        }.store(in: &cancellables)
     }
+
+    func unbind() { cancellables.removeAll() }
 }
 
 @Component
 final class MicPanelComponent {
-    typealias State = RoomState
     lazy var view = UILabel()
 
-    static func isActive(for state: RoomState) -> Bool {
-        state.isLinked
+    static func isActive(in store: Store) -> Bool {
+        store[.isLinked] == true
     }
 }
 
 struct RoomStage: Stage {
-    typealias State = RoomState
     typealias Content = UIView
 
     func registerComponents(in registry: Registry) {
@@ -113,42 +120,22 @@ struct RoomStage: Stage {
     }
 }
 
-final class RoomLayout: StageLayout {
-    private var rules: [NSLayoutConstraint] = []
-
-    func update(in ctx: StageLayoutContext<RoomState>) {
-        NSLayoutConstraint.deactivate(rules)
-        rules.removeAll()
-        let safe = ctx.canvas.safeAreaLayoutGuide
-        if let title = ctx.view(for: RoomTitleComponent.self) {
-            title.translatesAutoresizingMaskIntoConstraints = false
-            rules += [
-                title.topAnchor.constraint(equalTo: safe.topAnchor, constant: 16),
-                title.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
-                title.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
-            ]
-        }
-        if let mic = ctx.view(for: MicPanelComponent.self), let title = ctx.view(for: RoomTitleComponent.self) {
-            mic.translatesAutoresizingMaskIntoConstraints = false
-            rules += [
-                mic.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8),
-                mic.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-                mic.trailingAnchor.constraint(equalTo: title.trailingAnchor),
-            ]
-        }
-        NSLayoutConstraint.activate(rules)
-    }
-
-    func teardown(in ctx: StageLayoutContext<RoomState>) {
-        NSLayoutConstraint.deactivate(rules)
-        rules.removeAll()
+final class RoomFrameLayout: StageLayout {
+    func layoutSubviews(in ctx: StageLayoutContext) {
+        let safe = ctx.safeAreaInsets
+        let width = ctx.canvas.bounds.width - safe.left - safe.right - 32
+        ctx.view(for: RoomTitleComponent.self)?.frame = CGRect(x: safe.left + 16, y: safe.top + 16, width: width, height: 28)
+        ctx.view(for: MicPanelComponent.self)?.frame = CGRect(x: safe.left + 16, y: safe.top + 52, width: width, height: 36)
     }
 }
 
 // Host with zero lifecycle boilerplate:
 let runtime = try StageRuntime(RoomStage())
-let viewController = StageViewController(runtime: runtime, layout: RoomLayout())
-try runtime.apply(RoomState(title: "Evening Live", isLinked: true), session: "room-1")
+let viewController = StageViewController(runtime: runtime, layout: RoomFrameLayout())
+try runtime.enter(session: "room-1") { store in
+    store[.roomTitle] = "Evening Live"
+    store[.isLinked] = true
+}
 ```
 
 - Prefer pure Frame / PinLayout / Yoga? Implement `layoutSubviews(in:)` on your `StageLayout` instead of `update(in:)`.
@@ -156,7 +143,7 @@ try runtime.apply(RoomState(title: "Evening Live", isLinked: true), session: "ro
 
 ---
 
-## Scoped Service Injection & DataBoard
+## Scoped Service Injection & Combine Store
 
 ```swift
 @MainActor
@@ -185,7 +172,7 @@ extension Services {
 - `@Injected` is **lazy by default** — services are not instantiated during `init()` or `bind(_:)`, only on first property read.
 - Declare an optional property (`@Injected(\.analytics) private var analytics: (any Analytics)?`) for feature-flagged services that resolve to `nil` when unregistered.
 - **Coexisting with [Factory](https://github.com/hmlongco/Factory)**: Bridge app-level dependencies inside `autoRegister(in:)` (so component files only `import StageKit`), or qualify `@Factory.Injected` and `@StageKit.Injected` when importing both in the same file.
-- Use `context.dataBoard.send(true, for: .liveShouldMute, cache: true)` and `context.component(conformingTo:)` for decoupled communication.
+- Use `context.store.set(true, for: .liveShouldMute)` (cached state), `context.store.emit(event, for: .giftSent)` (transient event), `context.store.publisher(for:)` (Combine), and `context.component(conformingTo:)` for decoupled communication.
 
 ---
 

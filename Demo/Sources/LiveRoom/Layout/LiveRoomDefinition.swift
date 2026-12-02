@@ -2,7 +2,6 @@ import StageKit
 import UIKit
 
 struct LiveRoomDefinition: Stage {
-    typealias State = RoomState
     typealias Content = UIView
 
     func registerComponents(in registry: Registry) {

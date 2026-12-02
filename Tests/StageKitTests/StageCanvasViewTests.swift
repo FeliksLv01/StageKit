@@ -3,10 +3,10 @@ import StageKit
 import Testing
 import UIKit
 
-private struct HostState {
-    var reverse = false
-    var visible = true
-    var trailing = true
+private extension StoreKey where Value == Bool {
+    static let reverse = StoreKey("canvas.reverse")
+    static let visible = StoreKey("canvas.visible")
+    static let trailing = StoreKey("canvas.trailing")
 }
 
 @MainActor
@@ -17,7 +17,6 @@ private enum LifecycleLog {
 @Component
 @MainActor
 private final class Title {
-    typealias State = HostState
     lazy var view: UILabel = {
         LifecycleLog.events.append("title.view")
         let label = UILabel()
@@ -28,7 +27,7 @@ private final class Title {
         return label
     }()
 
-    func bind(_ context: Context<HostState>) { LifecycleLog.events.append("title.bind") }
+    func bind(_ context: Context) { LifecycleLog.events.append("title.bind") }
     func unbind() { LifecycleLog.events.append("title.unbind") }
     func willMount() { LifecycleLog.events.append("title.willMount") }
     func didMount() { LifecycleLog.events.append("title.didMount") }
@@ -44,7 +43,6 @@ private final class Title {
 @Component
 @MainActor
 private final class Action {
-    typealias State = HostState
     lazy var view: UIButton = {
         let button = UIButton()
         NSLayoutConstraint.activate([
@@ -58,7 +56,6 @@ private final class Action {
 @MainActor
 private struct HostPage: Stage {
     typealias Content = UIView
-    typealias State = HostState
 
     func registerComponents(in registry: Registry) {
         registry.register(Title.self)
@@ -66,11 +63,11 @@ private struct HostPage: Stage {
     }
 
     @ComponentListBuilder
-    static func components(for state: HostState) -> [ComponentID]? {
-        if state.visible {
-            if state.reverse { Action.id }
+    static func components(in store: Store) -> [ComponentID]? {
+        if store[.visible] ?? true {
+            if store[.reverse] == true { Action.id }
             Title.id
-            if !state.reverse { Action.id }
+            if store[.reverse] != true { Action.id }
         }
     }
 }
@@ -79,10 +76,10 @@ private struct HostPage: Stage {
 private final class FlatAutoLayout: StageLayout {
     private var rules: [NSLayoutConstraint] = []
 
-    func update(in ctx: StageLayoutContext<HostState>) {
+    func update(in ctx: StageLayoutContext) {
         NSLayoutConstraint.deactivate(rules)
         rules.removeAll()
-        guard let state = ctx.state else { return }
+        let trailing = ctx.store[.trailing] ?? true
 
         var topAnchor = ctx.canvas.topAnchor
         var spacing: CGFloat = 8
@@ -90,7 +87,7 @@ private final class FlatAutoLayout: StageLayout {
             guard let view = ctx.view(for: id) else { continue }
             view.translatesAutoresizingMaskIntoConstraints = false
             rules.append(view.topAnchor.constraint(equalTo: topAnchor, constant: spacing))
-            if state.trailing {
+            if trailing {
                 rules.append(view.trailingAnchor.constraint(equalTo: ctx.canvas.trailingAnchor, constant: -10))
             } else {
                 rules.append(view.leadingAnchor.constraint(equalTo: ctx.canvas.leadingAnchor, constant: 10))
@@ -101,7 +98,7 @@ private final class FlatAutoLayout: StageLayout {
         NSLayoutConstraint.activate(rules)
     }
 
-    func teardown(in ctx: StageLayoutContext<HostState>) {
+    func teardown(in ctx: StageLayoutContext) {
         NSLayoutConstraint.deactivate(rules)
         rules.removeAll()
     }
@@ -109,7 +106,7 @@ private final class FlatAutoLayout: StageLayout {
 
 @MainActor
 private final class PureFrameLayout: StageLayout {
-    func layoutSubviews(in ctx: StageLayoutContext<HostState>) {
+    func layoutSubviews(in ctx: StageLayoutContext) {
         var y: CGFloat = 20
         for id in ctx.componentIDs {
             guard let view = ctx.view(for: id) else { continue }
@@ -128,7 +125,7 @@ struct StageCanvasTests {
         let canvas = StageCanvas<HostPage>(frame: CGRect(x: 0, y: 0, width: 320, height: 500), layout: FlatAutoLayout())
         let runtime = try StageRuntime(HostPage())
 
-        try runtime.apply(.init(), session: "A")
+        try runtime.enter(session: "A")
         #expect(LifecycleLog.events == ["title.bind"])
 
         LifecycleLog.events = []
@@ -143,20 +140,19 @@ struct StageCanvasTests {
         #expect(titleView.frame == CGRect(x: 230, y: 8, width: 80, height: 24))
         #expect(actionView.frame == CGRect(x: 250, y: 38, width: 60, height: 24))
 
-        // Reordering and state-driven layout changes reuse the exact same views.
-        try runtime.apply(.init(reverse: true, trailing: false), session: "A")
+        runtime.store[.reverse] = true
+        runtime.store[.trailing] = false
+        try runtime.reload()
         canvas.layoutIfNeeded()
         #expect(canvas.subviews == [actionView, titleView])
         #expect(actionView.frame == CGRect(x: 10, y: 8, width: 60, height: 24))
         #expect(titleView.frame == CGRect(x: 10, y: 38, width: 80, height: 24))
 
-        // Hot-swapping to a pure Frame layout reuses views without recreating them.
         canvas.layout = PureFrameLayout()
         canvas.layoutIfNeeded()
         #expect(actionView.frame == CGRect(x: 16, y: 20, width: 100, height: 30))
         #expect(titleView.frame == CGRect(x: 16, y: 60, width: 100, height: 30))
 
-        // External container escape hatch mounts into external view.
         let external = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
         canvas.registerExternalContainer(external, for: Action.self)
         #expect(actionView.superview === external)
@@ -165,9 +161,9 @@ struct StageCanvasTests {
         canvas.unregisterExternalContainer(for: Action.id)
         #expect(actionView.superview === canvas)
 
-        // Removing from layout triggers unmount and unbind.
         LifecycleLog.events = []
-        try runtime.apply(.init(visible: false), session: "A")
+        runtime.store[.visible] = false
+        try runtime.reload()
         #expect(LifecycleLog.events == ["title.willUnmount", "title.didUnmount", "title.unbind"])
         #expect(canvas.subviews.isEmpty)
     }
@@ -175,7 +171,7 @@ struct StageCanvasTests {
     @Test func hostingViewControllerForwardsAppearanceAutomatically() throws {
         LifecycleLog.events = []
         let runtime = try StageRuntime(HostPage())
-        try runtime.apply(.init(), session: "A")
+        try runtime.enter(session: "A")
 
         let vc = StageViewController(runtime: runtime, layout: FlatAutoLayout())
         vc.loadViewIfNeeded()

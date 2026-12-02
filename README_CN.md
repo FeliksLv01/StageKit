@@ -14,8 +14,8 @@
 ## 核心特性
 
 - **可插拔 `StageLayout`（不绑死布局引擎）**：`StageCanvas` 将所有活跃组件视图按 z-order 平铺挂载，排版职责完全抽离给独立的 `StageLayout`。可自由选择 **扁平原生 `UILayoutGuide` + Auto Layout / SnapKit**（多行文本自动换行重排、`keyboardLayoutGuide`、RTL、跨组件相对约束原生全支持），或 **纯 `CGRect` Frame / PinLayout / Yoga**——零 `UIStackView`、零隐式包装 View。
-- **业务数据驱动 & 运行期热切换**：`StageLayoutContext` 同时提供 `state`（随 `runtime.apply` 更新）与 `dataBoard`（订阅键盘高度、清屏态、动态 JSON 等高频局部信号）；运行期直接替换 `canvas.layout` 即可切换横竖屏或动态布局，所有组件实例与 `UIView` 100% 复用。
-- **强类型 `DataBoard` & 组件协议通信**：支持可选缓存的响应式 KV 总线 + 零 runtime 魔法的 `context.component(conformingTo:)` / `components(conformingTo:)`，彻底消除 VC 与组件 View 之间的回调胶水。
+- **业务数据驱动 & 运行期热切换**：`StageLayoutContext` 提供会话级 `store`（支持 Combine 订阅键盘高度、清屏态、动态 JSON 等高频局部信号）；运行期直接替换 `canvas.layout` 即可切换 Frame / SnapKit 或横竖屏布局，所有组件实例与 `UIView` 100% 复用。
+- **Combine 驱动 `Store` & 零全局 `State` 耦合**：彻底移除巨型页面 `State` 泛型，组件只订阅自己关心的 `StoreKey` 或 `Service`（原生 Combine `AnyCancellable`），配合零 runtime 魔法的 `context.component(conformingTo:)`，实现跨页面组件复用与精准局部刷新。
 - **默认懒加载、编译期校验的 4 档作用域 DI**：`@Injected` 默认懒加载（非空为强依赖、可空类型为弱依赖），支持 Service 间工厂依赖注入（`register { resolver in ... }`）与 `.unique` / `.shared` / `.cached` / `.runtime` 四档生命周期。
 - **无限流可见性状态机 & 资源交接池**：内置 `Visibility`（`.offScreen` / `.onScreen` / `.willCenter` / `.centered`）与带 TTL 自动回收的 `HandoffPool`，支持预览流 → 全屏房无缝移交播放器。
 
@@ -25,8 +25,8 @@
 
 ```mermaid
 flowchart LR
-    State["状态 + SessionID"] --> Stage["Stage\n(组件注册与按需激活)"]
-    Stage --> Runtime["StageRuntime\n(复用 · 作用域 DI · DataBoard · 可见性)"]
+    Session["SessionID + Store"] --> Stage["Stage\n(组件注册与按需激活)"]
+    Stage --> Runtime["StageRuntime\n(复用 · 作用域 DI · Combine Store · 可见性)"]
     Runtime --> Canvas["StageCanvas / StageViewController\n(扁平 UIView 子视图)"]
     Canvas --> Layout["StageLayout\n(Auto Layout / SnapKit / 纯 Frame / Yoga)"]
 ```
@@ -37,7 +37,7 @@ flowchart LR
 | 组件注册、Service 注册与可选 z-order 选择器 | `Stage`、`ComponentRegistry`、`@ComponentListBuilder` |
 | 可插拔布局策略与 `UILayoutGuide` 上下文 | `StageLayout`、`StageLayoutContext`、`AnchorID` |
 | 扁平 UIKit 画布与自动 VC 生命周期托管 | `StageCanvas`、`StageViewController` |
-| 强类型响应式 KV 总线与 TTL 资源交接池 | `DataBoard`、`DataKey`、`DataSubscription`、`HandoffPool` |
+| Combine 驱动的响应式 KV 存储与 TTL 资源交接池 | `Store`、`StoreKey`、`HandoffPool` |
 | 作用域 Service、Service 间依赖与懒加载注入 | `Service`、`Services`、`@Injected` |
 | Diff、组件复用、可见性与会话编排 | `StageRuntime`、`Visibility` |
 
@@ -76,35 +76,42 @@ targets: [
 ## 快速开始
 
 ```swift
+import Combine
 import StageKit
 import UIKit
 
-struct RoomState {
-    let title: String
-    let isLinked: Bool
+extension StoreKey where Value == String {
+    static let roomTitle = StoreKey("room.title")
+}
+
+extension StoreKey where Value == Bool {
+    static let isLinked = StoreKey("room.isLinked")
 }
 
 @Component
 final class RoomTitleComponent {
     lazy var view = UILabel()
+    private var cancellables: Set<AnyCancellable> = []
 
-    func update(_ state: RoomState) {
-        view.text = state.title
+    func bind(_ context: Context) {
+        context.store.subscribe(to: .roomTitle, replayCached: true) { [weak self] title in
+            self?.view.text = title
+        }.store(in: &cancellables)
     }
+
+    func unbind() { cancellables.removeAll() }
 }
 
 @Component
 final class MicPanelComponent {
-    typealias State = RoomState
     lazy var view = UILabel()
 
-    static func isActive(for state: RoomState) -> Bool {
-        state.isLinked
+    static func isActive(in store: Store) -> Bool {
+        store[.isLinked] == true
     }
 }
 
 struct RoomStage: Stage {
-    typealias State = RoomState
     typealias Content = UIView
 
     func registerComponents(in registry: Registry) {
@@ -113,42 +120,22 @@ struct RoomStage: Stage {
     }
 }
 
-final class RoomLayout: StageLayout {
-    private var rules: [NSLayoutConstraint] = []
-
-    func update(in ctx: StageLayoutContext<RoomState>) {
-        NSLayoutConstraint.deactivate(rules)
-        rules.removeAll()
-        let safe = ctx.canvas.safeAreaLayoutGuide
-        if let title = ctx.view(for: RoomTitleComponent.self) {
-            title.translatesAutoresizingMaskIntoConstraints = false
-            rules += [
-                title.topAnchor.constraint(equalTo: safe.topAnchor, constant: 16),
-                title.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
-                title.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
-            ]
-        }
-        if let mic = ctx.view(for: MicPanelComponent.self), let title = ctx.view(for: RoomTitleComponent.self) {
-            mic.translatesAutoresizingMaskIntoConstraints = false
-            rules += [
-                mic.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8),
-                mic.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-                mic.trailingAnchor.constraint(equalTo: title.trailingAnchor),
-            ]
-        }
-        NSLayoutConstraint.activate(rules)
-    }
-
-    func teardown(in ctx: StageLayoutContext<RoomState>) {
-        NSLayoutConstraint.deactivate(rules)
-        rules.removeAll()
+final class RoomFrameLayout: StageLayout {
+    func layoutSubviews(in ctx: StageLayoutContext) {
+        let safe = ctx.safeAreaInsets
+        let width = ctx.canvas.bounds.width - safe.left - safe.right - 32
+        ctx.view(for: RoomTitleComponent.self)?.frame = CGRect(x: safe.left + 16, y: safe.top + 16, width: width, height: 28)
+        ctx.view(for: MicPanelComponent.self)?.frame = CGRect(x: safe.left + 16, y: safe.top + 52, width: width, height: 36)
     }
 }
 
 // 零生命周期样板接入：
 let runtime = try StageRuntime(RoomStage())
-let viewController = StageViewController(runtime: runtime, layout: RoomLayout())
-try runtime.apply(RoomState(title: "晚间直播", isLinked: true), session: "room-1")
+let viewController = StageViewController(runtime: runtime, layout: RoomFrameLayout())
+try runtime.enter(session: "room-1") { store in
+    store[.roomTitle] = "晚间直播"
+    store[.isLinked] = true
+}
 ```
 
 - 偏好纯 Frame / PinLayout / Yoga？只需在 `StageLayout` 中实现 `layoutSubviews(in:)` 即可，零约束开销。
@@ -156,7 +143,7 @@ try runtime.apply(RoomState(title: "晚间直播", isLinked: true), session: "ro
 
 ---
 
-## 作用域 Service 注入与 DataBoard
+## 作用域 Service 注入与 Combine Store
 
 ```swift
 @MainActor
@@ -185,7 +172,7 @@ extension Services {
 - `@Injected` **默认懒加载（Lazy）**：组件 `init()` 和 `bind(_:)` 时不创建实例，仅在首次读取该属性时触发创建并调用 `start(in:)`。
 - 属性声明为可空类型（如 `@Injected(\.analytics) private var analytics: (any Analytics)?`）即自动作为可选依赖，未注册时安全返回 `nil`。
 - **与 [Factory](https://github.com/hmlongco/Factory) 共存**：推荐在 `autoRegister(in:)` 中桥接 App 级依赖（业务组件无需 `import Factory`）；同文件引入时用 `@Factory.Injected` 与 `@StageKit.Injected` 区分即可。
-- 使用 `context.dataBoard.send(true, for: .liveShouldMute, cache: true)` 和 `context.component(conformingTo:)` 做解耦通信。
+- 使用 `context.store.set(true, for: .liveShouldMute)`（缓存状态）、`context.store.emit(event, for: .giftSent)`（瞬态事件）、`context.store.publisher(for:)`（Combine）和 `context.component(conformingTo:)` 做解耦通信。
 
 ---
 

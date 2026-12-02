@@ -21,8 +21,8 @@ features:
     details: Flat StageCanvas hosting with zero UIStackView overhead. Plug in pure CGRect Frame, SnapKit, native UILayoutGuide Auto Layout, PinLayout, or Yoga — and hot-swap layouts at runtime without recreating views.
   - title: Lazy, Macro-Validated Scoped DI
     details: "@Injected is lazy by default. Non-optional properties are validated at runtime apply; optional types resolve safely to nil. Supports service-to-service DI, 4 lifecycle scopes, and clean coexistence with Factory."
-  - title: Type-Safe DataBoard & Protocol Lookups
-    details: Session-scoped reactive KV bus with optional caching plus zero-runtime-hack component(conformingTo:) lookups — eliminate view-callback glue in view controllers.
+  - title: Combine Store & Zero Global State Coupling
+    details: Session-scoped Combine Store (set, emit, publisher, subscribe) with zero monolithic State generic — components subscribe only to what they need and reuse cleanly across pages.
   - title: Infinite-Feed Ready
     details: Built-in Visibility state machine (offScreen, onScreen, willCenter, centered) and TTL-guarded HandoffPool for seamless preview-to-fullscreen player transitions.
 ---

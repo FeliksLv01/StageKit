@@ -1,8 +1,13 @@
+import Combine
 import StageKit
 import Testing
 
-private enum ScreenState {
+private enum ScreenMode {
     case empty, collapsed, expanded, moved, duplicate, missingDependency
+}
+
+private extension StoreKey where Value == ScreenMode {
+    static let screenMode = StoreKey("test.screenMode")
 }
 
 private final class TestView {}
@@ -34,25 +39,32 @@ private final class MissingService: Service {
 @Component(services: [Conversation.self])
 private final class MainComponent {
     @Injected private var playback: any Playing
+    private var cancellables: Set<AnyCancellable> = []
 
     init() { History.events.append("main.init") }
 
-    func bind(_ context: Context<ScreenState>) {
+    func bind(_ context: Context) {
         #expect(context.service((any Playing).self) === playback)
         #expect(context.service(Conversation.self) != nil)
         #expect(context.service(MissingService.self) == nil)
         History.events.append("main.bind.\(context.session.rawValue)")
+        context.store.subscribe(to: .screenMode) { _ in
+            History.events.append("main.modeChanged")
+        }.store(in: &cancellables)
     }
 
-    func update(_ state: ScreenState) { History.events.append("main.update") }
-    func unbind() { History.events.append("main.unbind") }
+    func unbind() {
+        cancellables.removeAll()
+        History.events.append("main.unbind")
+    }
+
     var view: TestView { TestView() }
 }
 
 @MainActor
 @Component("guest", services: [(any Playing).self])
 private final class GuestComponent {
-    func bind(_ context: Context<ScreenState>) {
+    func bind(_ context: Context) {
         #expect(context.service((any Playing).self) != nil)
         #expect(context.service(Conversation.self) == nil)
         History.events.append("guest.bind")
@@ -65,14 +77,12 @@ private final class GuestComponent {
 @MainActor
 @Component("missing", services: [MissingService.self])
 private final class UnconfiguredComponent {
-    typealias State = ScreenState
     var view: TestView { TestView() }
 }
 
 @MainActor
 private struct TestPage: Stage {
     typealias Content = TestView
-    typealias State = ScreenState
 
     func registerComponents(in registry: Registry) {
         registry.register(MainComponent.self)
@@ -86,13 +96,13 @@ private struct TestPage: Stage {
     }
 
     @ComponentListBuilder
-    static func components(for state: ScreenState) -> [ComponentID]? {
-        switch state {
+    static func components(in store: Store) -> [ComponentID]? {
+        switch store[.screenMode] ?? .empty {
         case .empty:
             []
         case .collapsed, .expanded:
             MainComponent.id
-            if state == .expanded {
+            if store[.screenMode] == .expanded {
                 GuestComponent.id
             }
         case .moved:
@@ -111,41 +121,41 @@ private struct TestPage: Stage {
 @MainActor
 struct StageRuntimeTests {
     @Test
-    func changesInLayoutReuseComponentsAndSharedServices() throws {
+    func changesInComponentsReuseInstancesAndSharedServices() throws {
         History.events = []
         let runtime = try StageRuntime(TestPage())
         #expect(runtime.service((any Playing).self) == nil)
 
-        try runtime.apply(.collapsed, session: "A")
+        try runtime.enter(session: "A") { $0[.screenMode] = .collapsed }
         let playback = try #require(runtime.service((any Playing).self))
         #expect(History.events == ["main.init", "playback.start.A", "conversation.start.A", "main.bind.A"])
 
         History.events = []
-        try runtime.apply(.expanded, session: "A")
-        try runtime.apply(.moved, session: "A")
+        try runtime.enter(session: "A") { $0[.screenMode] = .expanded }
+        try runtime.enter(session: "A") { $0[.screenMode] = .moved }
         #expect(runtime.service((any Playing).self) === playback)
         #expect(runtime.componentIDs == [MainComponent.id])
-        #expect(History.events == ["main.update", "guest.bind", "guest.unbind", "main.update"])
+        #expect(History.events == ["main.modeChanged", "guest.bind", "main.modeChanged", "guest.unbind"])
 
         History.events = []
-        try runtime.apply(.empty, session: "A")
+        try runtime.enter(session: "A") { $0[.screenMode] = .empty }
         #expect(runtime.service((any Playing).self) == nil)
         #expect(runtime.service(Conversation.self) != nil)
         try runtime.close()
         #expect(runtime.service(Conversation.self) == nil)
-        #expect(History.events == ["main.unbind", "playback.stop", "conversation.stop"])
+        #expect(History.events == ["main.modeChanged", "main.unbind", "playback.stop", "conversation.stop"])
     }
 
     @Test
     func switchingSessionsUnbindsBeforeStoppingServicesAndReusesComponent() throws {
         History.events = []
         let runtime = try StageRuntime(TestPage())
-        try runtime.apply(.collapsed, session: "A")
+        try runtime.enter(session: "A") { $0[.screenMode] = .collapsed }
 
         let initialView = try #require(runtime.view(for: MainComponent.self))
         let initialPlayback = try #require(runtime.service((any Playing).self))
         History.events = []
-        try runtime.apply(.collapsed, session: "B")
+        try runtime.enter(session: "B") { $0[.screenMode] = .collapsed }
         #expect(runtime.view(for: MainComponent.self) === initialView)
         #expect(runtime.service((any Playing).self) !== initialPlayback)
         #expect(runtime.session == "B")
@@ -164,7 +174,7 @@ struct StageRuntimeTests {
     @Test
     func typedComponentAndDynamicIDResolveTheSameMountedView() throws {
         let runtime = try StageRuntime(TestPage())
-        try runtime.apply(.collapsed, session: "A")
+        try runtime.enter(session: "A") { $0[.screenMode] = .collapsed }
         let view = try #require(runtime.view(for: MainComponent.self))
         #expect(MainComponent.id == ComponentID("main"))
         #expect(runtime.view(for: ComponentID("main")) === view)
@@ -175,14 +185,14 @@ struct StageRuntimeTests {
     func invalidConfigurationsLeaveCurrentSessionUntouched() throws {
         History.events = []
         let runtime = try StageRuntime(TestPage())
-        try runtime.apply(.collapsed, session: "A")
+        try runtime.enter(session: "A") { $0[.screenMode] = .collapsed }
 
         History.events = []
         #expect(throws: StageError.duplicatePlacement(MainComponent.id)) {
-            try runtime.apply(.duplicate, session: "B")
+            try runtime.enter(session: "B") { $0[.screenMode] = .duplicate }
         }
         #expect(throws: StageError.missingService(component: UnconfiguredComponent.id, service: "MissingService")) {
-            try runtime.apply(.missingDependency, session: "B")
+            try runtime.enter(session: "B") { $0[.screenMode] = .missingDependency }
         }
         #expect(runtime.session == "A")
         #expect(runtime.componentIDs == [MainComponent.id])
@@ -191,14 +201,12 @@ struct StageRuntimeTests {
     }
 
     @Test
-    func registryRegistrationSupportsNonMacroPagesAndDetectsDuplicates() throws {
+    func registryRegistrationDetectsDuplicates() throws {
         struct RegistryPage: Stage {
-            typealias State = ScreenState
             typealias Content = TestView
-
             let duplicate: Bool
 
-            func registerComponents(in registry: ComponentRegistry<ScreenState, TestView>) {
+            func registerComponents(in registry: Registry) {
                 registry.register(MainComponent.self)
                 registry.register(GuestComponent.self)
                 if duplicate {
@@ -212,16 +220,16 @@ struct StageRuntimeTests {
             }
 
             @ComponentListBuilder
-            static func components(for state: ScreenState) -> [ComponentID]? {
+            static func components(in store: Store) -> [ComponentID]? {
                 MainComponent.id
-                if state == .expanded {
+                if store[.screenMode] == .expanded {
                     GuestComponent.id
                 }
             }
         }
 
         let runtime = try StageRuntime(RegistryPage(duplicate: false))
-        try runtime.apply(.expanded, session: "A")
+        try runtime.enter(session: "A") { $0[.screenMode] = .expanded }
         #expect(runtime.view(for: MainComponent.self) != nil)
         #expect(runtime.view(for: GuestComponent.self) != nil)
         try runtime.close()

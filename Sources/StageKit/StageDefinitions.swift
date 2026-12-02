@@ -54,12 +54,11 @@ public enum Visibility: Equatable, Hashable, Sendable {
     case centered
 }
 
-/// Contextual data passed to `Component.bind(_:)` when a component enters a stage or session.
+/// Contextual handle passed to `Component.bind(_:)` when a component enters a stage or session.
 @MainActor
-public struct Context<State> {
+public struct Context {
     public let session: SessionID
-    public let state: State
-    public let dataBoard: DataBoard
+    public let store: Store
     let resolver: ServiceResolver
     let componentLookup: @MainActor () -> [AnyObject]
 
@@ -87,10 +86,10 @@ public struct Context<State> {
     }
 }
 
-/// A self-contained UI unit managed by `StageRuntime` and positioned by a `StageLayout`.
+/// A self-contained, reusable UI unit managed by `StageRuntime` and positioned by a `StageLayout`.
+/// Components are decoupled from any monolithic page state and subscribe only to the `Store` keys or `Service`s they need.
 @MainActor
 public protocol Component: AnyObject {
-    associatedtype State
     associatedtype Content
 
     static var id: ComponentID { get }
@@ -100,21 +99,18 @@ public protocol Component: AnyObject {
 
     init()
 
-    /// Determines whether this component should be active for `state` when the `Stage` uses
-    /// self-declared activation (returns `true` by default). Components returning `false` are never instantiated.
-    static func isActive(for state: State) -> Bool
+    /// The component's root view (use `lazy var view = ...` so the view is created lazily on mount).
+    var view: Content { get }
 
-    /// Called when the component is first activated in a session or re-bound to a new session.
-    func bind(_ context: Context<State>)
+    /// Determines whether this component should be active given the current session `Store`.
+    /// Returns `true` by default. Components returning `false` are never instantiated.
+    static func isActive(in store: Store) -> Bool
 
-    /// Called when the business state changes within the same session.
-    func update(_ state: State)
+    /// Called when the component is activated in a session or re-bound to a new session.
+    func bind(_ context: Context)
 
     /// Called before the component is removed or before switching sessions.
     func unbind()
-
-    /// The component's root view (use `lazy var view = ...` so the view is created lazily on mount).
-    var view: Content { get }
 
     func willMount()
     func didMount()
@@ -135,13 +131,9 @@ public extension Component {
     static var serviceDependencies: [ServiceDependency] { [] }
     var serviceInjections: [any ServiceInjection] { [] }
 
-    static func isActive(for state: State) -> Bool { true }
+    static func isActive(in store: Store) -> Bool { true }
 
-    func bind(_ context: Context<State>) {
-        update(context.state)
-    }
-
-    func update(_ state: State) {}
+    func bind(_ context: Context) {}
     func unbind() {}
 
     func willMount() {}
@@ -157,15 +149,14 @@ public extension Component {
 }
 
 /// Type-erased factory metadata for registering a `Component` in a `Stage`.
-public struct ComponentRegistration<State, Content> {
+public struct ComponentRegistration<Content> {
     let id: ComponentID
     let requiredServices: [ServiceDependency]
-    let isActive: @MainActor (State) -> Bool
-    let make: @MainActor () -> ActiveComponent<State, Content>
+    let isActive: @MainActor (Store) -> Bool
+    let make: @MainActor () -> ActiveComponent<Content>
 
     @MainActor
-    public init<C: Component>(_ type: C.Type)
-    where C.State == State, C.Content == Content {
+    public init<C: Component>(_ type: C.Type) where C.Content == Content {
         self.init(type, content: { $0 })
     }
 
@@ -173,10 +164,10 @@ public struct ComponentRegistration<State, Content> {
     public init<C: Component>(
         _ type: C.Type,
         content: @escaping @MainActor (C.Content) -> Content
-    ) where C.State == State {
+    ) {
         id = type.id
         requiredServices = type.requiredServices.map(ServiceDependency.init) + type.serviceDependencies
-        isActive = { state in type.isActive(for: state) }
+        isActive = { store in type.isActive(in: store) }
         make = {
             let component = C()
             return ActiveComponent(
@@ -184,7 +175,6 @@ public struct ComponentRegistration<State, Content> {
                 componentType: ObjectIdentifier(type),
                 injections: component.serviceInjections,
                 bind: component.bind,
-                update: component.update,
                 unbind: component.unbind,
                 makeView: {
                     let view = component.view
@@ -206,12 +196,11 @@ public struct ComponentRegistration<State, Content> {
 }
 
 @MainActor
-struct ActiveComponent<State, Content> {
+struct ActiveComponent<Content> {
     let instance: AnyObject
     let componentType: ObjectIdentifier
     let injections: [any ServiceInjection]
-    let bind: @MainActor (Context<State>) -> Void
-    let update: @MainActor (State) -> Void
+    let bind: @MainActor (Context) -> Void
     let unbind: @MainActor () -> Void
     let makeView: @MainActor () -> (original: Any, content: Content)
     let willMount: @MainActor () -> Void
@@ -230,20 +219,19 @@ struct ActiveComponent<State, Content> {
 
 /// Mutable registry passed to `Stage.registerComponents(in:)` for modular and conditional registration.
 @MainActor
-public final class ComponentRegistry<State, Content> {
-    var registrations: [ComponentRegistration<State, Content>] = []
+public final class ComponentRegistry<Content> {
+    var registrations: [ComponentRegistration<Content>] = []
 
     public init() {}
 
-    public func register<C: Component>(_ type: C.Type)
-    where C.State == State, C.Content == Content {
+    public func register<C: Component>(_ type: C.Type) where C.Content == Content {
         registrations.append(.init(type))
     }
 
     public func register<C: Component>(
         _ type: C.Type,
         content: @escaping @MainActor (C.Content) -> Content
-    ) where C.State == State {
+    ) {
         registrations.append(.init(type, content: content))
     }
 }
@@ -251,26 +239,25 @@ public final class ComponentRegistry<State, Content> {
 /// Defines a stage's available components, scoped services, and optional active component selector.
 @MainActor
 public protocol Stage {
-    associatedtype State
     associatedtype Content
 
     /// Convenience alias for this stage's component registry.
-    typealias Registry = ComponentRegistry<State, Content>
+    typealias Registry = ComponentRegistry<Content>
 
     /// Registers components available to this stage in back-to-front z-order.
     /// Supports modular extensions and conditional registration (`if`, `#if DEBUG`, feature flags).
-    func registerComponents(in registry: ComponentRegistry<State, Content>)
+    func registerComponents(in registry: ComponentRegistry<Content>)
 
     /// Registers scoped services available to components in this stage.
     func autoRegister(in services: Services)
 
-    /// Optionally returns an explicit list of active component IDs (in z-order) for `state`.
-    /// Return `nil` (the default) to let each registered component self-declare activation via `Component.isActive(for:)`.
-    static func components(for state: State) throws -> [ComponentID]?
+    /// Optionally returns an explicit list of active component IDs (in z-order) for the current `store`.
+    /// Return `nil` (the default) to let each registered component self-declare activation via `Component.isActive(in:)`.
+    static func components(in store: Store) throws -> [ComponentID]?
 }
 
 public extension Stage {
-    func registerComponents(in registry: ComponentRegistry<State, Content>) {}
+    func registerComponents(in registry: ComponentRegistry<Content>) {}
     func autoRegister(in services: Services) {}
-    static func components(for state: State) throws -> [ComponentID]? { nil }
+    static func components(in store: Store) throws -> [ComponentID]? { nil }
 }

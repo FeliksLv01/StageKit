@@ -37,40 +37,47 @@ Annotate each UI unit with `@Component`. The macro generates `Component` conform
 Expose the root view via `lazy var view = ...` — `StageRuntime` only accesses `view` on mount, keeping view creation lazy with zero `makeView()` boilerplate.
 
 ```swift
+import Combine
 import StageKit
 import UIKit
 
-struct RoomState {
-    let title: String
-    let isLinked: Bool
+extension StoreKey where Value == String {
+    static let roomTitle = StoreKey("room.title")
+}
+
+extension StoreKey where Value == Bool {
+    static let isLinked = StoreKey("room.isLinked")
 }
 
 @Component
 final class RoomTitleComponent {
     lazy var view = UILabel()
+    private var cancellables: Set<AnyCancellable> = []
 
-    func update(_ state: RoomState) {
-        view.text = state.title
+    func bind(_ context: Context) {
+        context.store.subscribe(to: .roomTitle, replayCached: true) { [weak self] title in
+            self?.view.text = title
+        }.store(in: &cancellables)
     }
+
+    func unbind() { cancellables.removeAll() }
 }
 
 @Component
 final class MicPanelComponent {
-    typealias State = RoomState
-
     lazy var view: UILabel = {
         let label = UILabel()
         label.text = "On Mic"
         return label
     }()
 
-    static func isActive(for state: RoomState) -> Bool {
-        state.isLinked
+    static func isActive(in store: Store) -> Bool {
+        store[.isLinked] == true
     }
 }
 ```
 
-When `isActive(for:)` returns `false`, `StageRuntime` never even instantiates the component.
+When `isActive(in:)` returns `false`, `StageRuntime` never even instantiates the component.
 
 ## 2. Register Components in a Stage
 
@@ -78,7 +85,6 @@ When `isActive(for:)` returns `false`, `StageRuntime` never even instantiates th
 
 ```swift
 struct RoomStage: Stage {
-    typealias State = RoomState
     typealias Content = UIView
 
     func registerComponents(in registry: Registry) {
@@ -96,7 +102,10 @@ struct RoomStage: Stage {
 ```swift
 let runtime = try StageRuntime(RoomStage())
 let vc = StageViewController(runtime: runtime, layout: RoomFrameLayout())
-try runtime.apply(RoomState(title: "Evening Live", isLinked: true), session: "room-1")
+try runtime.enter(session: "room-1") { store in
+    store[.roomTitle] = "Evening Live"
+    store[.isLinked] = true
+}
 ```
 
 `StageViewController` automatically forwards `viewWillAppear`, `viewDidAppear`, `viewWillDisappear`, and `viewDidDisappear` to all mounted components.

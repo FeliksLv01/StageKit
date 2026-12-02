@@ -8,13 +8,11 @@ All four methods have default empty implementations — override only what your 
 
 ```swift
 @MainActor
-public protocol StageLayout<State>: AnyObject {
-    associatedtype State
-
-    func prepare(in context: StageLayoutContext<State>)
-    func update(in context: StageLayoutContext<State>)
-    func layoutSubviews(in context: StageLayoutContext<State>)
-    func teardown(in context: StageLayoutContext<State>)
+public protocol StageLayout: AnyObject {
+    func prepare(in context: StageLayoutContext)
+    func update(in context: StageLayoutContext)
+    func layoutSubviews(in context: StageLayoutContext)
+    func teardown(in context: StageLayoutContext)
 }
 ```
 
@@ -25,13 +23,13 @@ public protocol StageLayout<State>: AnyObject {
 ```swift [Pure Frame (Zero Constraints)]
 @MainActor
 final class LiveRoomFrameLayout: StageLayout {
-    func update(in ctx: StageLayoutContext<RoomState>) {
+    func update(in ctx: StageLayoutContext) {
         for id in ctx.componentIDs {
             ctx.view(for: id)?.translatesAutoresizingMaskIntoConstraints = true
         }
     }
 
-    func layoutSubviews(in ctx: StageLayoutContext<RoomState>) {
+    func layoutSubviews(in ctx: StageLayoutContext) {
         let bounds = ctx.canvas.bounds
         let safe = ctx.safeAreaInsets
         let width = max(0, bounds.width - safe.left - safe.right - 28)
@@ -57,7 +55,7 @@ import SnapKit
 
 @MainActor
 final class LiveRoomSnapKitLayout: StageLayout {
-    func prepare(in ctx: StageLayoutContext<RoomState>) {
+    func prepare(in ctx: StageLayoutContext) {
         let content = ctx.guide(for: .content) // UILayoutGuide: zero extra UIView
         content.snp.remakeConstraints { make in
             make.top.equalTo(ctx.canvas.layoutMarginsGuide).offset(6)
@@ -66,7 +64,7 @@ final class LiveRoomSnapKitLayout: StageLayout {
         }
     }
 
-    func update(in ctx: StageLayoutContext<RoomState>) {
+    func update(in ctx: StageLayoutContext) {
         let content = ctx.guide(for: .content)
         ctx.view(for: RoomComponent.self)?.snp.remakeConstraints { make in
             make.edges.equalTo(ctx.canvas)
@@ -76,7 +74,7 @@ final class LiveRoomSnapKitLayout: StageLayout {
         }
     }
 
-    func teardown(in ctx: StageLayoutContext<RoomState>) {
+    func teardown(in ctx: StageLayoutContext) {
         ctx.guide(for: .content).snp.removeConstraints()
         for id in ctx.componentIDs {
             ctx.view(for: id)?.snp.removeConstraints()
@@ -97,10 +95,10 @@ canvas.layout = isLandscape ? LandscapeRoomLayout() : LiveRoomFrameLayout()
 
 ## Business-Data-Driven Layout
 
-`StageLayoutContext` gives layouts two clean channels to react to business data:
+`StageLayoutContext` exposes the session-scoped Combine `store`:
 
-1. **`context.state`**: Updated automatically on every `runtime.apply(_:session:)`. Read `ctx.state` inside `update(in:)` or `layoutSubviews(in:)` to reposition views or apply decoded server JSON specs.
-2. **`context.dataBoard`**: Subscribe inside `prepare(in:)` for high-frequency local signals (keyboard offset, clean-screen mode, drag position) without triggering a full `runtime.apply`.
+- Read cached values directly via `ctx.store[.myKey]` inside `update(in:)` or `layoutSubviews(in:)`.
+- Subscribe via `ctx.store.publisher(for: .keyboardHeight)` inside `prepare(in:)` for high-frequency local signals (keyboard offset, clean-screen mode, drag position) without triggering `runtime.reload()`.
 
 ## External Containers (React Native / Placeholders)
 

@@ -5,13 +5,20 @@ import UIKit
 @Component("room-event")
 final class RoomEventWidgetComponent {
     lazy var view = RoomEventWidgetView()
+    private var cancellables: Set<AnyCancellable> = []
 
-    static func isActive(for state: RoomState) -> Bool {
-        state.mode == .full
+    static func isActive(in store: Store) -> Bool {
+        store[.roomState]?.mode == .full
     }
 
-    func update(_ state: RoomState) {
-        view.update(state.room.kind)
+    func bind(_ context: Context) {
+        context.store.subscribe(to: .roomState, replayCached: true) { [weak self] state in
+            self?.view.update(state.room.kind)
+        }.store(in: &cancellables)
+    }
+
+    func unbind() {
+        cancellables.removeAll()
     }
 }
 
@@ -70,11 +77,11 @@ final class GiftEffectComponent {
     lazy var view = PackedAlphaGiftView()
     private var giftSubscription: AnyCancellable?
 
-    static func isActive(for state: RoomState) -> Bool {
-        state.mode == .full
+    static func isActive(in store: Store) -> Bool {
+        store[.roomState]?.mode == .full
     }
 
-    func bind(_ context: Context<RoomState>) {
+    func bind(_ context: Context) {
         giftSubscription = gifts.sentGifts.sink { [weak self] event in
             guard let self,
                   let url = Bundle.main.url(forResource: event.gift.effectResource, withExtension: "mp4") else { return }

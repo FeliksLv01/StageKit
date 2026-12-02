@@ -9,6 +9,7 @@ public enum StageError: Error, Equatable, CustomStringConvertible, LocalizedErro
     case missingService(component: ComponentID, service: String)
     case ambiguousService(component: ComponentID, service: String)
     case reentrantUpdate
+    case noActiveSession
 
     public var description: String {
         switch self {
@@ -25,7 +26,9 @@ public enum StageError: Error, Equatable, CustomStringConvertible, LocalizedErro
         case let .ambiguousService(component, service):
             "Component '\(component.rawValue)' has ambiguous type-based dependency on '\(service)'. Use a Services key path."
         case .reentrantUpdate:
-            "Reentrant call to StageRuntime.apply(_:session:) or close() is not allowed."
+            "Reentrant call to StageRuntime.enter, reload, or close is not allowed."
+        case .noActiveSession:
+            "Cannot reload components before entering a session."
         }
     }
 
@@ -33,14 +36,11 @@ public enum StageError: Error, Equatable, CustomStringConvertible, LocalizedErro
 }
 
 /// Coordinates component instantiation, reuse, scoped service lifecycles,
-/// session-scoped `DataBoard` messaging, and infinite-feed visibility states.
+/// session-scoped Combine `Store` messaging, and infinite-feed visibility states.
 @MainActor
 public final class StageRuntime<Definition: Stage> {
-    /// The active session ID, or `nil` before the first `apply` or after `close()`.
+    /// The active session ID, or `nil` before the first `enter(session:)` or after `close()`.
     public private(set) var session: SessionID?
-
-    /// The latest business state applied to this runtime, or `nil` before the first `apply` or after `close()`.
-    public private(set) var state: Definition.State?
 
     /// Active component IDs in back-to-front z-order.
     public private(set) var componentIDs: [ComponentID] = []
@@ -48,14 +48,14 @@ public final class StageRuntime<Definition: Stage> {
     /// Current infinite-feed visibility state.
     public private(set) var visibility: Visibility = .offScreen
 
-    /// Session-scoped reactive key-value bus shared by all active components, layouts, and the host.
-    /// Cleared automatically when switching sessions or closing the runtime.
-    public let dataBoard = DataBoard()
+    /// Session-scoped Combine reactive store shared by all active components, layouts, and the host.
+    /// Cached values are cleared automatically when switching sessions or closing the runtime.
+    public let store = Store()
 
     private let registrationOrder: [ComponentID]
-    private let registry: [ComponentID: ComponentRegistration<Definition.State, Definition.Content>]
+    private let registry: [ComponentID: ComponentRegistration<Definition.Content>]
     private let catalog: ServiceCatalog
-    private var components: [ComponentID: ActiveComponent<Definition.State, Definition.Content>] = [:]
+    private var components: [ComponentID: ActiveComponent<Definition.Content>] = [:]
     private var services: [ServiceKey: ServiceSlot] = [:]
     private var isUpdating = false
     private weak var hostOwner: AnyObject?
@@ -65,8 +65,8 @@ public final class StageRuntime<Definition: Stage> {
     /// Initializes the runtime by validating component and service registrations from `definition`.
     public init(_ definition: Definition) throws {
         var order: [ComponentID] = []
-        var registry: [ComponentID: ComponentRegistration<Definition.State, Definition.Content>] = [:]
-        let componentRegistry = ComponentRegistry<Definition.State, Definition.Content>()
+        var registry: [ComponentID: ComponentRegistration<Definition.Content>] = [:]
+        let componentRegistry = ComponentRegistry<Definition.Content>()
         definition.registerComponents(in: componentRegistry)
         for component in componentRegistry.registrations {
             if registry.updateValue(component, forKey: component.id) != nil {
@@ -86,24 +86,33 @@ public final class StageRuntime<Definition: Stage> {
         tearDown()
     }
 
-    /// Evaluates active components for `state`, reconciles component instances and scoped services,
-    /// and notifies any attached `StageCanvas`.
-    public func apply(_ nextState: Definition.State, session nextSession: SessionID) throws {
+    /// Enters `nextSession` (or updates the current session), runs optional `prepare(store)` to seed
+    /// session data, reconciles active components and scoped services, and notifies any attached `StageCanvas`.
+    ///
+    /// - When staying in the same session, unchanged components are **never** re-bound or woken up;
+    ///   they react purely to the `Store` keys or `Service` publishers they subscribe to.
+    /// - When switching sessions, `store` cache is cleared before `prepare` runs, old components are unbound,
+    ///   and components surviving into the new session reuse their instances and views.
+    public func enter(session nextSession: SessionID, prepare: ((Store) -> Void)? = nil) throws {
         guard !isUpdating else { throw StageError.reentrantUpdate }
         isUpdating = true
         defer { isUpdating = false }
 
-        let nextIDs: [ComponentID]
-        if let explicit = try Definition.components(for: nextState) {
-            nextIDs = explicit
+        let switchingSession = session != nextSession
+
+        // Evaluate candidate active list against a preview of the store if switching,
+        // or directly against the live store if staying in the same session.
+        let stagingStore: Store
+        if switchingSession {
+            stagingStore = Store()
+            prepare?(stagingStore)
         } else {
-            nextIDs = registrationOrder.filter { id in
-                registry[id]?.isActive(nextState) == true
-            }
+            prepare?(store)
+            stagingStore = store
         }
 
+        let nextIDs = try evaluateActiveIDs(in: stagingStore)
         let (componentKeys, requiredServices) = try resolve(nextIDs)
-        let switchingSession = session != nextSession
 
         let removingIDs = componentIDs.reversed().filter { componentKeys[$0] == nil }
         if !removingIDs.isEmpty {
@@ -121,7 +130,8 @@ public final class StageRuntime<Definition: Stage> {
         }
 
         if switchingSession {
-            dataBoard.clear()
+            store.clear()
+            prepare?(store)
         }
 
         let runtimeKeys = Set(catalog.definitions.compactMap { $0.value.scope == .runtime ? $0.key : nil })
@@ -135,7 +145,7 @@ public final class StageRuntime<Definition: Stage> {
 
         // Pre-instantiate newly entering components so component-to-component protocol lookups
         // during `bind(_:)` can see peer components in the same update pass.
-        var freshlyBound: [ComponentID] = []
+        var toBind: [ComponentID] = []
         for id in nextIDs {
             guard let registration = registry[id] else { continue }
             if !switchingSession, components[id] != nil {
@@ -144,7 +154,7 @@ public final class StageRuntime<Definition: Stage> {
             if components[id] == nil {
                 components[id] = registration.make()
             }
-            freshlyBound.append(id)
+            toBind.append(id)
         }
 
         let activeOrder = nextIDs
@@ -153,13 +163,8 @@ public final class StageRuntime<Definition: Stage> {
             return activeOrder.compactMap { self.components[$0]?.instance }
         }
 
-        for id in nextIDs {
+        for id in toBind {
             guard var component = components[id] else { continue }
-            if !switchingSession, !freshlyBound.contains(id) {
-                component.update(nextState)
-                continue
-            }
-
             let required = componentKeys[id, default: []]
             let resolver = makeComponentResolver(required: required, session: nextSession)
             component.resolver = resolver
@@ -167,8 +172,7 @@ public final class StageRuntime<Definition: Stage> {
             components[id] = component
             component.bind(Context(
                 session: nextSession,
-                state: nextState,
-                dataBoard: dataBoard,
+                store: store,
                 resolver: resolver,
                 componentLookup: lookup
             ))
@@ -178,9 +182,15 @@ public final class StageRuntime<Definition: Stage> {
         }
 
         session = nextSession
-        state = nextState
         componentIDs = nextIDs
         hostDidUpdate?()
+    }
+
+    /// Re-evaluates active components and layout within the current session (e.g. after updating a `Store` flag
+    /// that toggles component visibility or layout rules). Unchanged components are not re-bound.
+    public func reload() throws {
+        guard let currentSession = session else { throw StageError.noActiveSession }
+        try enter(session: currentSession, prepare: nil)
     }
 
     /// Updates the infinite-feed visibility state and notifies all active components when it changes.
@@ -193,7 +203,7 @@ public final class StageRuntime<Definition: Stage> {
     }
 
     /// Unbinds all active components, stops all running services (including `.runtime` services),
-    /// clears `dataBoard`, and resets the active state.
+    /// clears `store`, and resets the active session.
     public func close() throws {
         guard !isUpdating else { throw StageError.reentrantUpdate }
         isUpdating = true
@@ -209,18 +219,16 @@ public final class StageRuntime<Definition: Stage> {
         }
         for id in componentIDs.reversed() { unbind(id) }
         components.removeAll()
-        dataBoard.clear()
+        store.clear()
         stopServices(except: [])
         componentIDs = []
-        state = nil
         session = nil
         visibility = .offScreen
         hostDidUpdate?()
     }
 
     /// Returns the strongly typed view for an active component, lazily creating it if needed.
-    public func view<C: Component>(for component: C.Type) -> C.Content?
-    where C.State == Definition.State {
+    public func view<C: Component>(for component: C.Type) -> C.Content? {
         guard let active = components[component.id], active.componentType == ObjectIdentifier(component) else { return nil }
         return ensureView(for: component.id)?.original as? C.Content
     }
@@ -297,6 +305,15 @@ public final class StageRuntime<Definition: Stage> {
     }
 
     // MARK: - Internal Resolution Helpers
+
+    private func evaluateActiveIDs(in targetStore: Store) throws -> [ComponentID] {
+        if let explicit = try Definition.components(in: targetStore) {
+            return explicit
+        }
+        return registrationOrder.filter { id in
+            registry[id]?.isActive(targetStore) == true
+        }
+    }
 
     private func makeServiceSlot(_ definition: ServiceDefinition, session: SessionID) -> ServiceSlot {
         ServiceSlot(definition, session: session) { [weak self] in

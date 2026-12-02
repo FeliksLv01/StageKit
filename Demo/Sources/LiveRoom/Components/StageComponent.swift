@@ -1,3 +1,4 @@
+import Combine
 import StageKit
 import UIKit
 
@@ -5,6 +6,7 @@ import UIKit
 final class RoomComponent {
     @Injected(\.roomPlayback) private var playbackService
     private var resource: RoomPlaybackResource?
+    private var cancellables: Set<AnyCancellable> = []
 
     lazy var view = {
         let view = UIView()
@@ -15,18 +17,23 @@ final class RoomComponent {
         return view
     }()
 
-    func bind(_ context: Context<RoomState>) {
-        update(context.state)
-        context.state.playback.play()
-    }
+    func bind(_ context: Context) {
+        if let state = context.store[.roomState] {
+            playbackService.attach(state.playback, in: state.room.id, to: view)
+            state.playback.setSource(state.activity.mediaURL, for: state.room)
+            state.playback.play()
+            resource = state.playback
+        }
 
-    func update(_ state: RoomState) {
-        playbackService.attach(state.playback, in: state.room.id, to: view)
-        state.playback.setSource(state.activity.mediaURL, for: state.room)
-        resource = state.playback
+        context.store.subscribe(to: .mediaURL) { [weak self, weak store = context.store] url in
+            guard let self, let state = store?[.roomState] else { return }
+            state.playback.setSource(url, for: state.room)
+            resource = state.playback
+        }.store(in: &cancellables)
     }
 
     func unbind() {
+        cancellables.removeAll()
         if let backdrop = resource?.backdrop, backdrop.superview === view {
             resource?.pause()
             backdrop.removeFromSuperview()

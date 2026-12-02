@@ -58,18 +58,15 @@ import UIKit
 
 /// Read-only context passed to a `StageLayout` during `prepare`, `update`, `layoutSubviews`, and `teardown`.
 @MainActor
-public struct StageLayoutContext<State> {
+public struct StageLayoutContext {
     /// The flat canvas view hosting all active component views as direct subviews.
     public let canvas: UIView
-
-    /// The latest business state applied to `StageRuntime`, if any.
-    public let state: State?
 
     /// Active component IDs in back-to-front z-order.
     public let componentIDs: [ComponentID]
 
-    /// Session-scoped reactive bus for high-frequency layout signals (e.g. keyboard height, clean-screen mode).
-    public let dataBoard: DataBoard
+    /// Session-scoped Combine `Store` for reading cached layout data and subscribing to high-frequency signals.
+    public let store: Store
 
     /// Safe-area insets respected by `canvas` (automatically reflects `usesLayoutMarginsAsSafeArea`).
     public let safeAreaInsets: UIEdgeInsets
@@ -80,18 +77,16 @@ public struct StageLayoutContext<State> {
 
     init(
         canvas: UIView,
-        state: State?,
         componentIDs: [ComponentID],
-        dataBoard: DataBoard,
+        store: Store,
         safeAreaInsets: UIEdgeInsets,
         viewByID: @escaping @MainActor (ComponentID) -> UIView?,
         typedViewLookup: @escaping @MainActor (ComponentID, ObjectIdentifier) -> Any?,
         guideLookup: @escaping @MainActor (AnchorID) -> UILayoutGuide
     ) {
         self.canvas = canvas
-        self.state = state
         self.componentIDs = componentIDs
-        self.dataBoard = dataBoard
+        self.store = store
         self.safeAreaInsets = safeAreaInsets
         self.viewByID = viewByID
         self.typedViewLookup = typedViewLookup
@@ -104,7 +99,7 @@ public struct StageLayoutContext<State> {
     }
 
     /// Returns the strongly typed view for an active component type, if mounted on `canvas`.
-    public func view<C: Component>(for component: C.Type) -> C.Content? where C.State == State {
+    public func view<C: Component>(for component: C.Type) -> C.Content? {
         typedViewLookup(component.id, ObjectIdentifier(component)) as? C.Content
     }
 
@@ -117,30 +112,28 @@ public struct StageLayoutContext<State> {
 
 /// Pluggable layout strategy for `StageCanvas`.
 ///
-/// Implement `prepare(in:)` + `update(in:)` for flat native Auto Layout (or SnapKit),
-/// `layoutSubviews(in:)` for pure `CGRect` frame calculation (or PinLayout / Yoga), or mix both.
+/// Implement `layoutSubviews(in:)` for pure `CGRect` frame calculation (or PinLayout / Yoga),
+/// `prepare(in:)` + `update(in:)` for flat native Auto Layout / SnapKit, or mix both.
 @MainActor
-public protocol StageLayout<State>: AnyObject {
-    associatedtype State
-
+public protocol StageLayout: AnyObject {
     /// Called once when this layout is attached to `canvas` (ideal for setting up `UILayoutGuide` skeletons
-    /// or subscribing to high-frequency `context.dataBoard` signals).
-    func prepare(in context: StageLayoutContext<State>)
+    /// or subscribing to Combine `context.store` signals).
+    func prepare(in context: StageLayoutContext)
 
-    /// Called whenever active components or business `state` change.
-    func update(in context: StageLayoutContext<State>)
+    /// Called whenever active components change or `StageRuntime.enter` / `reload` runs.
+    func update(in context: StageLayoutContext)
 
     /// Called inside `StageCanvas.layoutSubviews()` for frame-based layouts.
-    func layoutSubviews(in context: StageLayoutContext<State>)
+    func layoutSubviews(in context: StageLayoutContext)
 
     /// Called before this layout is detached or replaced by another `StageLayout`.
-    func teardown(in context: StageLayoutContext<State>)
+    func teardown(in context: StageLayoutContext)
 }
 
 public extension StageLayout {
-    func prepare(in context: StageLayoutContext<State>) {}
-    func update(in context: StageLayoutContext<State>) {}
-    func layoutSubviews(in context: StageLayoutContext<State>) {}
-    func teardown(in context: StageLayoutContext<State>) {}
+    func prepare(in context: StageLayoutContext) {}
+    func update(in context: StageLayoutContext) {}
+    func layoutSubviews(in context: StageLayoutContext) {}
+    func teardown(in context: StageLayoutContext) {}
 }
 #endif

@@ -121,7 +121,12 @@ final class RoomViewController: UIViewController {
         canvas.attach(to: runtime)
         let oldStage = runtime.view(for: RoomComponent.self)
         do {
-            try runtime.apply(state, session: state.room.id)
+            try runtime.enter(session: state.room.id) { store in
+                store[.roomState] = state
+                store[.chatMessages] = state.room.seedMessages + state.activity.messages
+                store[.isLinked] = state.activity.linked
+                store[.mediaURL] = state.activity.mediaURL
+            }
         } catch {
             setEvent("布局加载失败 · \(error)")
             return false

@@ -8,13 +8,11 @@
 
 ```swift
 @MainActor
-public protocol StageLayout<State>: AnyObject {
-    associatedtype State
-
-    func prepare(in context: StageLayoutContext<State>)
-    func update(in context: StageLayoutContext<State>)
-    func layoutSubviews(in context: StageLayoutContext<State>)
-    func teardown(in context: StageLayoutContext<State>)
+public protocol StageLayout: AnyObject {
+    func prepare(in context: StageLayoutContext)
+    func update(in context: StageLayoutContext)
+    func layoutSubviews(in context: StageLayoutContext)
+    func teardown(in context: StageLayoutContext)
 }
 ```
 
@@ -25,13 +23,13 @@ public protocol StageLayout<State>: AnyObject {
 ```swift [纯 Frame（画布零约束）]
 @MainActor
 final class LiveRoomFrameLayout: StageLayout {
-    func update(in ctx: StageLayoutContext<RoomState>) {
+    func update(in ctx: StageLayoutContext) {
         for id in ctx.componentIDs {
             ctx.view(for: id)?.translatesAutoresizingMaskIntoConstraints = true
         }
     }
 
-    func layoutSubviews(in ctx: StageLayoutContext<RoomState>) {
+    func layoutSubviews(in ctx: StageLayoutContext) {
         let bounds = ctx.canvas.bounds
         let safe = ctx.safeAreaInsets
         let width = max(0, bounds.width - safe.left - safe.right - 28)
@@ -57,7 +55,7 @@ import SnapKit
 
 @MainActor
 final class LiveRoomSnapKitLayout: StageLayout {
-    func prepare(in ctx: StageLayoutContext<RoomState>) {
+    func prepare(in ctx: StageLayoutContext) {
         let content = ctx.guide(for: .content) // UILayoutGuide：零额外 UIView，天然点击穿透
         content.snp.remakeConstraints { make in
             make.top.equalTo(ctx.canvas.layoutMarginsGuide).offset(6)
@@ -66,7 +64,7 @@ final class LiveRoomSnapKitLayout: StageLayout {
         }
     }
 
-    func update(in ctx: StageLayoutContext<RoomState>) {
+    func update(in ctx: StageLayoutContext) {
         let content = ctx.guide(for: .content)
         ctx.view(for: RoomComponent.self)?.snp.remakeConstraints { make in
             make.edges.equalTo(ctx.canvas)
@@ -76,7 +74,7 @@ final class LiveRoomSnapKitLayout: StageLayout {
         }
     }
 
-    func teardown(in ctx: StageLayoutContext<RoomState>) {
+    func teardown(in ctx: StageLayoutContext) {
         ctx.guide(for: .content).snp.removeConstraints()
         for id in ctx.componentIDs {
             ctx.view(for: id)?.snp.removeConstraints()
@@ -97,10 +95,10 @@ canvas.layout = isLandscape ? LandscapeRoomLayout() : LiveRoomFrameLayout()
 
 ## 基于业务数据动态调整布局
 
-`StageLayoutContext` 提供两条数据通道：
+`StageLayoutContext` 直接暴露会话级 Combine `store`：
 
-1. **`context.state`**：每次 `runtime.apply(_:session:)` 后自动同步。在 `update(in:)` 或 `layoutSubviews(in:)` 中直接按业务状态或服务端解码的 JSON 规格排版。
-2. **`context.dataBoard`**：在 `prepare(in:)` 中订阅键盘高度、清屏态、拖拽坐标等高频局部信号，无需走全量 `runtime.apply`。
+- 在 `update(in:)` 或 `layoutSubviews(in:)` 中通过 `ctx.store[.myKey]` 直接读取最新缓存数据或服务端 JSON 规格。
+- 在 `prepare(in:)` 中通过 `ctx.store.publisher(for: .keyboardHeight)` 订阅键盘高度、清屏态、拖拽坐标等高频局部信号，无需触发 `runtime.reload()`。
 
 ## 外部占位容器（如 React Native）
 

@@ -13,22 +13,26 @@
 
 通过 `runtime.setVisibility(_:)` 或 `canvas.setVisibility(_:)` 透传分页事件，组件实现 `visibilityDidChange(_:)` 响应。
 
-## 响应式总线（`DataBoard`）
+## Combine 响应式存储（`Store` & `StoreKey`）
 
-`DataBoard` 是会话级强类型响应式 KV 总线，支持可选缓存（切换 Session 或 `runtime.close()` 时自动清空）：
+`Store` 是会话级、基于 Combine 的强类型响应式 KV 存储（切换 Session 或 `runtime.close()` 时自动清空缓存）：
 
 ```swift
-extension DataKey where Value == Bool {
-    static let liveShouldMute = DataKey("live.shouldMute")
+extension StoreKey where Value == Bool {
+    static let liveShouldMute = StoreKey("live.shouldMute")
 }
 
-// 发送方
-context.dataBoard.send(true, for: .liveShouldMute, cache: true)
+// 写入缓存状态并通知订阅方
+context.store.set(true, for: .liveShouldMute)
 
-// 订阅方（DataSubscription 销毁时自动取消订阅）
-context.dataBoard.subscribe(to: .liveShouldMute, replayCached: true) { muted in
-    player.isMuted = muted
-}.store(in: &subscriptions)
+// 发送瞬态事件（不缓存）
+context.store.emit(true, for: .liveShouldMute)
+
+// 使用标准 Combine AnyCancellable 订阅
+context.store.publisher(for: .liveShouldMute, replayCached: true)
+    .removeDuplicates()
+    .sink { muted in player.isMuted = muted }
+    .store(in: &cancellables)
 ```
 
 ## 组件间协议查找

@@ -15,22 +15,26 @@ In infinite-feed containers (vertical live-room or short-video pagers), cells tr
 
 Forward pager events via `runtime.setVisibility(_:)` or `canvas.setVisibility(_:)`. Components respond by implementing `visibilityDidChange(_:)`.
 
-## Reactive Communication (`DataBoard`)
+## Combine Store (`Store` & `StoreKey`)
 
-`DataBoard` is a session-scoped, type-safe reactive key-value bus with optional value caching (automatically cleared on session switch or `runtime.close()`):
+`Store` is a session-scoped, type-safe reactive key-value store powered by Combine (cached values are cleared automatically on session switch or `runtime.close()`):
 
 ```swift
-extension DataKey where Value == Bool {
-    static let liveShouldMute = DataKey("live.shouldMute")
+extension StoreKey where Value == Bool {
+    static let liveShouldMute = StoreKey("live.shouldMute")
 }
 
-// Publisher
-context.dataBoard.send(true, for: .liveShouldMute, cache: true)
+// Cached state
+context.store.set(true, for: .liveShouldMute)
 
-// Subscriber (auto-cancels when DataSubscription deallocates)
-context.dataBoard.subscribe(to: .liveShouldMute, replayCached: true) { muted in
-    player.isMuted = muted
-}.store(in: &subscriptions)
+// Transient event (not cached)
+context.store.emit(true, for: .liveShouldMute)
+
+// Subscribe with Combine AnyCancellable
+context.store.publisher(for: .liveShouldMute, replayCached: true)
+    .removeDuplicates()
+    .sink { muted in player.isMuted = muted }
+    .store(in: &cancellables)
 ```
 
 ## Component-to-Component Protocol Lookups

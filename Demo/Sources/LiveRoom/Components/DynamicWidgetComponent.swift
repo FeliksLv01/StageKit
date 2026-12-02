@@ -3,8 +3,6 @@ import UIKit
 
 @Component
 final class DynamicWidgetComponent {
-    typealias State = RoomState
-
     lazy var view: UILabel = {
         let label = RoomStyle.label(size: 12, weight: .bold)
         label.textColor = RoomStyle.background
@@ -17,7 +15,8 @@ final class DynamicWidgetComponent {
         return label
     }()
 
-    static func isActive(for state: RoomState) -> Bool {
-        state.mode == .full && state.activity.usesDynamicLayout && state.activity.showsWidget
+    static func isActive(in store: Store) -> Bool {
+        guard let state = store[.roomState] else { return false }
+        return state.mode == .full && state.activity.usesDynamicLayout && state.activity.showsWidget
     }
 }

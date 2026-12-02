@@ -1,15 +1,15 @@
-import CoreGraphics
+import Combine
 import StageKit
 import Testing
 
-// MARK: - DataBoard & Protocol Communication Fixtures
-
-private extension DataKey where Value == Bool {
-    static let liveShouldMute = DataKey("live.shouldMute")
+private extension StoreKey where Value == Bool {
+    static let liveShouldMute = StoreKey("live.shouldMute")
+    static let showOptionalComponent = StoreKey("arch.showOptional")
+    static let useExplicitOverride = StoreKey("arch.useExplicitOverride")
 }
 
-private extension DataKey where Value == String {
-    static let quickNote = DataKey("live.quickNote")
+private extension StoreKey where Value == String {
+    static let quickNote = StoreKey("live.quickNote")
 }
 
 @MainActor
@@ -64,11 +64,6 @@ private extension Services {
     var optionalFeature: ServiceEntry<any OptionalFeatureProtocol> { service() }
 }
 
-private struct ArchState {
-    var showOptionalComponent = false
-    var useExplicitOverride = false
-}
-
 private final class DummyView {}
 
 @MainActor
@@ -82,19 +77,17 @@ private final class AudioComponent: AudioSource, BroadcastListener {
     var mutedEvents: [Bool] = []
     var receivedPings: [String] = []
     var visibilities: [Visibility] = []
-    private var subscriptions: Set<DataSubscription> = []
+    private var cancellables: Set<AnyCancellable> = []
 
-    static func isActive(for state: ArchState) -> Bool { true }
-
-    func bind(_ context: Context<ArchState>) {
+    func bind(_ context: Context) {
         #expect(dependent.resolvedTag == "base")
-        context.dataBoard.subscribe(to: .liveShouldMute) { [weak self] muted in
+        context.store.subscribe(to: .liveShouldMute) { [weak self] muted in
             self?.mutedEvents.append(muted)
-        }.store(in: &subscriptions)
+        }.store(in: &cancellables)
     }
 
     func unbind() {
-        subscriptions.removeAll()
+        cancellables.removeAll()
     }
 
     func visibilityDidChange(_ visibility: Visibility) {
@@ -122,11 +115,11 @@ private final class OverlayPeerComponent: BroadcastListener {
         Self.initCount += 1
     }
 
-    static func isActive(for state: ArchState) -> Bool {
-        state.showOptionalComponent
+    static func isActive(in store: Store) -> Bool {
+        store[.showOptionalComponent] == true
     }
 
-    func bind(_ context: Context<ArchState>) {
+    func bind(_ context: Context) {
         discoveredStreamName = context.component(conformingTo: (any AudioSource).self)?.streamName
     }
 
@@ -139,7 +132,6 @@ private final class OverlayPeerComponent: BroadcastListener {
 
 @MainActor
 private struct ArchPage: Stage {
-    typealias State = ArchState
     typealias Content = DummyView
 
     var registerOptional = false
@@ -160,56 +152,56 @@ private struct ArchPage: Stage {
         }
     }
 
-    static func components(for state: ArchState) -> [ComponentID]? {
-        state.useExplicitOverride ? [AudioComponent.id] : nil
+    static func components(in store: Store) -> [ComponentID]? {
+        store[.useExplicitOverride] == true ? [AudioComponent.id] : nil
     }
 }
 
 @Suite(.serialized)
 @MainActor
 struct StageArchitectureTests {
-    @Test func dataBoardSupportsReactiveSubscriptionCachingAndAutoCancellation() {
-        let board = DataBoard()
+    @Test func storeSupportsCombinePublishersCachingAndTransientEvents() {
+        let store = Store()
         var received: [String] = []
 
-        board.send("cached-note", for: .quickNote, cache: true)
-        #expect(board.value(for: .quickNote) == "cached-note")
+        store.set("cached-note", for: .quickNote)
+        #expect(store[.quickNote] == "cached-note")
 
         do {
-            let sub = board.subscribe(to: .quickNote, replayCached: true) { received.append($0) }
+            let sub = store.publisher(for: .quickNote, replayCached: true)
+                .sink { received.append($0) }
             _ = sub
-            board.send("live-note", for: .quickNote, cache: false)
+            store.emit("transient-note", for: .quickNote)
         }
 
-        // Subscription deallocated -> should no longer receive updates.
-        board.send("after-cancel", for: .quickNote, cache: false)
-        #expect(received == ["cached-note", "live-note"])
-        #expect(board.value(for: .quickNote) == "cached-note")
+        // AnyCancellable deallocated -> should no longer receive updates.
+        store.emit("after-cancel", for: .quickNote)
+        #expect(received == ["cached-note", "transient-note"])
+        #expect(store[.quickNote] == "cached-note")
 
-        board.removeValue(for: .quickNote)
-        #expect(board.value(for: .quickNote) == nil)
+        store[.quickNote] = nil
+        #expect(store[.quickNote] == nil)
     }
 
-    @Test func anchorContributionsRuntimeScopeServiceDIAndProtocolLookupWorkTogether() throws {
+    @Test func storeReloadRuntimeScopeServiceDIAndProtocolLookupWorkTogether() throws {
         OverlayPeerComponent.initCount = 0
         let base = BaseService(tag: "base")
         let runtime = try StageRuntime(ArchPage(registerOptional: false, baseInstance: base))
 
-        // Only AudioComponent contributes when showOptionalComponent == false;
-        // OverlayPeerComponent is never even instantiated.
-        try runtime.apply(.init(showOptionalComponent: false), session: "room-A")
+        try runtime.enter(session: "room-A") { $0[.showOptionalComponent] = false }
         #expect(runtime.componentIDs == [AudioComponent.id])
         #expect(OverlayPeerComponent.initCount == 0)
 
         let audio = try #require(runtime.component(conformingTo: AudioComponent.self))
         #expect(audio.hasOptionalFeature == false)
 
-        // DataBoard messaging works between host and components.
-        runtime.dataBoard.send(true, for: .liveShouldMute)
+        // Combine Store messaging works between host and components without calling enter/reload.
+        runtime.store.emit(true, for: .liveShouldMute)
         #expect(audio.mutedEvents == [true])
 
-        // Enabling optional component expands the "top" anchor in declared order.
-        try runtime.apply(.init(showOptionalComponent: true), session: "room-A")
+        // Enabling optional component and calling reload activates OverlayPeerComponent without rebinding AudioComponent.
+        runtime.store[.showOptionalComponent] = true
+        try runtime.reload()
         #expect(runtime.componentIDs == [AudioComponent.id, OverlayPeerComponent.id])
         let peer = try #require(runtime.component(conformingTo: OverlayPeerComponent.self))
         #expect(peer.discoveredStreamName == "hls://room")
@@ -221,14 +213,15 @@ struct StageArchitectureTests {
         #expect(audio.receivedPings == ["hello"])
         #expect(peer.receivedPings == ["hello"])
 
-        // Switching sessions preserves .runtime scoped service and clears dataBoard.
-        runtime.dataBoard.send("room-A-note", for: .quickNote, cache: true)
-        try runtime.apply(.init(showOptionalComponent: true), session: "room-B")
+        // Switching sessions preserves .runtime scoped service and clears store cache.
+        runtime.store[.quickNote] = "room-A-note"
+        try runtime.enter(session: "room-B") { $0[.showOptionalComponent] = true }
         #expect(base.stops == 0)
-        #expect(runtime.dataBoard.value(for: .quickNote) == nil)
+        #expect(runtime.store[.quickNote] == nil)
 
-        // Explicit layout overrides self-declarations.
-        try runtime.apply(.init(showOptionalComponent: true, useExplicitOverride: true), session: "room-B")
+        // Explicit selector overrides self-declarations.
+        runtime.store[.useExplicitOverride] = true
+        try runtime.reload()
         #expect(runtime.componentIDs == [AudioComponent.id])
 
         // Closing stops .runtime services too.
@@ -238,20 +231,20 @@ struct StageArchitectureTests {
 
     @Test func optionalInjectedResolvesWhenRegistered() throws {
         let runtime = try StageRuntime(ArchPage(registerOptional: true, baseInstance: BaseService()))
-        try runtime.apply(.init(), session: "room-A")
+        try runtime.enter(session: "room-A")
         let audio = try #require(runtime.component(conformingTo: AudioComponent.self))
         #expect(audio.hasOptionalFeature == true)
         try runtime.close()
     }
 
-    @Test func feedVisibilityForwardsToActiveAndNewlyEnteringComponents() throws {
+    @Test func feedVisibilityForwardsToActiveComponents() throws {
         let runtime = try StageRuntime(ArchPage(registerOptional: false, baseInstance: BaseService()))
-        try runtime.apply(.init(), session: "room-A")
+        try runtime.enter(session: "room-A")
         let audio = try #require(runtime.component(conformingTo: AudioComponent.self))
 
         runtime.setVisibility(.willCenter)
         runtime.setVisibility(.centered)
-        runtime.setVisibility(.centered) // duplicate ignored
+        runtime.setVisibility(.centered)
         runtime.setVisibility(.offScreen)
 
         #expect(audio.visibilities == [.willCenter, .centered, .offScreen])

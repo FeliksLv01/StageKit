@@ -6,11 +6,11 @@ final class PreviewEntranceComponent {
     @Injected(\.previewCountdown) private var countdown
     lazy var view = PreviewEntranceView()
 
-    static func isActive(for state: RoomState) -> Bool {
-        state.mode == .preview
+    static func isActive(in store: Store) -> Bool {
+        store[.roomState]?.mode == .preview
     }
 
-    func bind(_ context: Context<RoomState>) {
+    func bind(_ context: Context) {
         view.onReset = { [weak countdown] enabled in countdown?.reset(enabled: enabled) }
         countdown.canAdvance = { [weak view] in view?.canAdvance?() == true }
         let duration = countdown.duration

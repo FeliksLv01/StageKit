@@ -21,8 +21,8 @@ features:
     details: StageCanvas 扁平挂载所有组件视图，零 UIStackView、零隐式包装层。自由接入纯 Frame、SnapKit、原生 UILayoutGuide、PinLayout 或 Yoga，支持运行期热切换且 100% 复用视图。
   - title: 默认懒加载的宏校验 DI
     details: "@Injected 默认懒加载；非空属性在 apply 前强校验，可空类型安全返回 nil。支持 Service 间工厂依赖注入、4 档生命周期作用域，并与 Factory 零冲突共存。"
-  - title: 强类型 DataBoard 与协议通信
-    details: 会话级响应式 KV 总线（支持缓存读回）+ 零 runtime 魔法的 component(conformingTo:) 协议查找，彻底消灭 VC 里的视图回调胶水。
+  - title: Combine Store 与零全局 State 耦合
+    details: 会话级 Combine Store（set / emit / publisher / subscribe），彻底拿掉巨型 State 泛型——组件只订阅自己关心的键值，精准局部刷新且跨页面可复用。
   - title: 原生适配无限流场景
     details: 内置 Visibility 可见性状态机（offScreen / onScreen / willCenter / centered）与带 TTL 自动回收的 HandoffPool，无缝承接预览进房与上下滑切房。
 ---

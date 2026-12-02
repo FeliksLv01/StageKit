@@ -23,6 +23,10 @@ private final class ProbeView {
 
 private enum Selection { case first, second, both, empty, namedPair, secondary }
 
+private extension StoreKey where Value == Selection {
+    static let selection = StoreKey("scope.selection")
+}
+
 private extension Services {
     var primaryCounter: ServiceEntry<any Counting> { service() }
     var secondaryCounter: ServiceEntry<any Counting> { service() }
@@ -31,7 +35,6 @@ private extension Services {
 @MainActor
 @Component
 private final class IMCounterComponent {
-    typealias State = Selection
     @Injected(\.primaryCounter) private var counter
     var view: ProbeView { ProbeView { self.counter } }
 }
@@ -39,7 +42,6 @@ private final class IMCounterComponent {
 @MainActor
 @Component("second")
 private final class Second {
-    typealias State = Selection
     @Injected private var counter: any Counting
     var view: ProbeView { ProbeView { self.counter } }
 }
@@ -49,7 +51,7 @@ private final class Second {
 private final class Secondary {
     @Injected(\.secondaryCounter) private var counter
 
-    func bind(_ context: Context<Selection>) {
+    func bind(_ context: Context) {
         #expect(context.service(\.secondaryCounter) === counter)
         #expect(context.service(\.primaryCounter) == nil)
     }
@@ -59,7 +61,6 @@ private final class Secondary {
 
 @MainActor
 private struct ScopePage: Stage {
-    typealias State = Selection
     typealias Content = ProbeView
 
     var scope: ServiceScope
@@ -82,8 +83,8 @@ private struct ScopePage: Stage {
         if duplicate { counter.register { make() } }
     }
 
-    static func components(for state: Selection) -> [ComponentID]? {
-        switch state {
+    static func components(in store: Store) -> [ComponentID]? {
+        switch store[.selection] ?? .empty {
         case .first: [IMCounterComponent.id]
         case .second: [Second.id]
         case .both: [IMCounterComponent.id, Second.id]
@@ -108,8 +109,8 @@ struct ServiceScopeTests {
                 creations += 1
                 return Counter()
             })
-            try runtime.apply(.both, session: "a")
-            try runtime.apply(.empty, session: "b")
+            try runtime.enter(session: "a") { $0[.selection] = .both }
+            try runtime.enter(session: "b") { $0[.selection] = .empty }
             try runtime.close()
             #expect(creations == 0)
         }
@@ -117,16 +118,16 @@ struct ServiceScopeTests {
 
     @Test func uniqueBelongsToItsInjectionForOneBinding() throws {
         let runtime = try StageRuntime(ScopePage(scope: .unique))
-        try runtime.apply(.both, session: "a")
+        try runtime.enter(session: "a") { $0[.selection] = .both }
         let firstView = try #require(runtime.view(for: IMCounterComponent.id))
         let first = firstView.read()
         let second = try #require(runtime.view(for: Second.id)).read()
         #expect(first !== second)
         #expect(runtime.service((any Counting).self) == nil)
-        try runtime.apply(.first, session: "a")
+        try runtime.enter(session: "a") { $0[.selection] = .first }
         #expect(firstView.read() === first)
         #expect(first.stops == 0 && second.stops == 1)
-        try runtime.apply(.first, session: "b")
+        try runtime.enter(session: "b") { $0[.selection] = .first }
         #expect(runtime.view(for: IMCounterComponent.id) === firstView)
         let rebound = firstView.read()
         #expect(first.stops == 1 && rebound !== first)
@@ -137,31 +138,31 @@ struct ServiceScopeTests {
 
     @Test func sharedTransfersBetweenLayoutsUntilLastConsumerLeaves() throws {
         let runtime = try StageRuntime(ScopePage(scope: .shared))
-        try runtime.apply(.first, session: "a")
+        try runtime.enter(session: "a") { $0[.selection] = .first }
         let first = try #require(runtime.view(for: IMCounterComponent.id)).read()
-        try runtime.apply(.second, session: "a")
+        try runtime.enter(session: "a") { $0[.selection] = .second }
         #expect(try #require(runtime.view(for: Second.id)).read() === first)
-        try runtime.apply(.both, session: "a")
+        try runtime.enter(session: "a") { $0[.selection] = .both }
         #expect(try #require(runtime.view(for: IMCounterComponent.id)).read() === first)
         #expect(first.starts == ["a"] && first.stops == 0)
-        try runtime.apply(.empty, session: "a")
+        try runtime.enter(session: "a") { $0[.selection] = .empty }
         #expect(first.stops == 1)
         #expect(runtime.service((any Counting).self) == nil)
-        try runtime.apply(.second, session: "a")
+        try runtime.enter(session: "a") { $0[.selection] = .second }
         #expect(try #require(runtime.view(for: Second.id)).read() !== first)
     }
 
     @Test func cachedSurvivesLayoutGapsAndIsIsolatedPerRuntimeAndSession() throws {
         let runtime = try StageRuntime(ScopePage(scope: .cached))
         let adjacent = try StageRuntime(ScopePage(scope: .cached))
-        try runtime.apply(.first, session: "a")
+        try runtime.enter(session: "a") { $0[.selection] = .first }
         let first = try #require(runtime.view(for: IMCounterComponent.id)).read()
-        try runtime.apply(.empty, session: "a")
+        try runtime.enter(session: "a") { $0[.selection] = .empty }
         #expect(runtime.service((any Counting).self) === first)
-        try adjacent.apply(.empty, session: "a")
+        try adjacent.enter(session: "a") { $0[.selection] = .empty }
         let other = try #require(adjacent.service((any Counting).self))
         #expect(other !== first)
-        try runtime.apply(.first, session: "b")
+        try runtime.enter(session: "b") { $0[.selection] = .first }
         #expect(first.stops == 1 && other.stops == 0)
         let rebound = try #require(runtime.service((any Counting).self))
         #expect(rebound !== first && rebound.starts == ["b"])
@@ -172,7 +173,7 @@ struct ServiceScopeTests {
 
     @Test func keyPathsDistinguishTwoEntriesWithTheSameProtocol() throws {
         let runtime = try StageRuntime(ScopePage(scope: .shared, includeSecondary: true))
-        try runtime.apply(.namedPair, session: "a")
+        try runtime.enter(session: "a") { $0[.selection] = .namedPair }
         let first = try #require(runtime.view(for: IMCounterComponent.id)).read()
         let other = try #require(runtime.view(for: Secondary.id)).read()
         #expect(first !== other)
@@ -181,10 +182,10 @@ struct ServiceScopeTests {
         #expect(runtime.service((any Counting).self) == nil)
 
         #expect(throws: StageError.ambiguousService(component: Second.id, service: "Counting")) {
-            try runtime.apply(.second, session: "b")
+            try runtime.enter(session: "b") { $0[.selection] = .second }
         }
         #expect(runtime.session == "a")
-        try runtime.apply(.empty, session: "a")
+        try runtime.enter(session: "a") { $0[.selection] = .empty }
         #expect(first.stops == 1 && other.stops == 0)
         #expect(runtime.service(\.primaryCounter) == nil)
         #expect(runtime.service(\.secondaryCounter) === other)
@@ -192,9 +193,9 @@ struct ServiceScopeTests {
 
     @Test func missingKeyPathDoesNotFallBackToSameProtocol() throws {
         let runtime = try StageRuntime(ScopePage(scope: .shared))
-        try runtime.apply(.first, session: "a")
+        try runtime.enter(session: "a") { $0[.selection] = .first }
         #expect(throws: StageError.missingService(component: Secondary.id, service: "secondaryCounter")) {
-            try runtime.apply(.secondary, session: "b")
+            try runtime.enter(session: "b") { $0[.selection] = .secondary }
         }
         #expect(runtime.session == "a")
         #expect(runtime.service(\.secondaryCounter) == nil)
