@@ -39,7 +39,7 @@ final class RoomChatSimulation: RoomChatSimulating, Service {
 
             while !Task.isCancelled {
                 do {
-                    try await Task.sleep(for: .milliseconds(250))
+                    try await Task.sleep(nanoseconds: 250_000_000)
                 } catch {
                     return
                 }

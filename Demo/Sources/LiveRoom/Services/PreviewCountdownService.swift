@@ -1,3 +1,4 @@
+import Foundation
 import StageKit
 
 @MainActor
@@ -34,21 +35,20 @@ final class PreviewCountdownService: PreviewCountdown, Service {
 
         task = Task { [weak self] in
             var remaining = duration
-            var previous = ContinuousClock.now
+            var previous = ProcessInfo.processInfo.systemUptime
 
             while !Task.isCancelled {
                 do {
-                    try await Task.sleep(for: .milliseconds(50))
+                    try await Task.sleep(nanoseconds: 50_000_000)
                 } catch {
                     return
                 }
                 guard let self, !Task.isCancelled else { return }
 
-                let now = ContinuousClock.now
-                let interval = previous.duration(to: now).components
+                let now = ProcessInfo.processInfo.systemUptime
+                let elapsed = max(0, now - previous)
                 previous = now
                 guard canAdvance?() == true else { continue }
-                let elapsed = Double(interval.seconds) + Double(interval.attoseconds) / 1e18
                 remaining = max(0, remaining - elapsed)
                 onUpdate?(remaining)
 

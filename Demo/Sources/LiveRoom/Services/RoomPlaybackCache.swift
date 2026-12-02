@@ -17,11 +17,11 @@ final class RoomPlaybackCache {
 
     private struct Entry {
         let media: Media
-        let expiresAt: ContinuousClock.Instant
+        let expiresAt: TimeInterval
     }
 
     private let capacity = 2
-    private let lifetime: Duration = .seconds(45)
+    private let lifetime: TimeInterval = 45
     private var entries: [Entry] = []
 
     func take(_ key: Key) -> Media? {
@@ -34,7 +34,7 @@ final class RoomPlaybackCache {
     func store(_ media: Media) {
         removeExpired()
         entries.removeAll { $0.media.key == media.key }
-        entries.append(Entry(media: media, expiresAt: ContinuousClock.now.advanced(by: lifetime)))
+        entries.append(Entry(media: media, expiresAt: ProcessInfo.processInfo.systemUptime + lifetime))
         if entries.count > capacity { entries.removeFirst() }
     }
 
@@ -43,7 +43,7 @@ final class RoomPlaybackCache {
     }
 
     private func removeExpired() {
-        let now = ContinuousClock.now
+        let now = ProcessInfo.processInfo.systemUptime
         entries.removeAll { $0.expiresAt <= now }
     }
 }

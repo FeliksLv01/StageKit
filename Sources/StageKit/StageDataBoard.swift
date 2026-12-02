@@ -159,12 +159,12 @@ public final class HandoffPool {
         clear()
     }
 
-    /// Deposits a live resource under `key`. If no consumer takes it before `ttl` elapses,
+    /// Deposits a live resource under `key`. If no consumer takes it before `ttl` seconds elapse,
     /// `onExpire` is invoked automatically to release or stop the resource.
     public func deposit<Resource: AnyObject>(
         _ resource: Resource,
         for key: String,
-        ttl: Duration = .milliseconds(500),
+        ttl: TimeInterval = 0.5,
         onExpire: @escaping @MainActor (Resource) -> Void = { _ in }
     ) {
         if let existing = entries.removeValue(forKey: key) {
@@ -172,9 +172,10 @@ public final class HandoffPool {
             existing.expire()
         }
 
+        let nanoseconds = UInt64(max(0, ttl) * 1_000_000_000)
         let task = Task { [weak self] in
             do {
-                try await Task.sleep(for: ttl)
+                try await Task.sleep(nanoseconds: nanoseconds)
             } catch {
                 return
             }

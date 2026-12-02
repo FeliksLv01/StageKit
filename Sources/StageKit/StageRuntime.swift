@@ -1,5 +1,4 @@
 import Foundation
-import Observation
 
 /// Configuration and runtime validation errors thrown by `StageRuntime`.
 public enum StageError: Error, Equatable, CustomStringConvertible, LocalizedError {
@@ -36,7 +35,6 @@ public enum StageError: Error, Equatable, CustomStringConvertible, LocalizedErro
 /// Coordinates component instantiation, reuse, anchor resolution, scoped service lifecycles,
 /// session-scoped `DataBoard` messaging, and infinite-feed visibility states.
 @MainActor
-@Observable
 public final class StageRuntime<Definition: Stage> {
     /// The active session ID, or `nil` before the first `apply` or after `close()`.
     public private(set) var session: SessionID?
@@ -57,12 +55,12 @@ public final class StageRuntime<Definition: Stage> {
     private let registrationOrder: [ComponentID]
     private let registry: [ComponentID: ComponentRegistration<Definition.State, Definition.Content>]
     private let catalog: ServiceCatalog
-    @ObservationIgnored private var components: [ComponentID: ActiveComponent<Definition.State, Definition.Content>] = [:]
-    @ObservationIgnored private var services: [ServiceKey: ServiceSlot] = [:]
-    @ObservationIgnored private var isUpdating = false
-    @ObservationIgnored private weak var hostOwner: AnyObject?
-    @ObservationIgnored private var hostWillRemove: (([ComponentID]) -> Void)?
-    @ObservationIgnored private var hostDidUpdate: (() -> Void)?
+    private var components: [ComponentID: ActiveComponent<Definition.State, Definition.Content>] = [:]
+    private var services: [ServiceKey: ServiceSlot] = [:]
+    private var isUpdating = false
+    private weak var hostOwner: AnyObject?
+    private var hostWillRemove: (([ComponentID]) -> Void)?
+    private var hostDidUpdate: (() -> Void)?
 
     /// Initializes the runtime by validating component and service registrations from `definition`.
     public init(_ definition: Definition) throws {

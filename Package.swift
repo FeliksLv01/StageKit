@@ -4,7 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "StageKit",
-    platforms: [.iOS(.v17), .macOS(.v14)],
+    platforms: [.iOS(.v15), .macOS(.v13)],
     products: [
         .library(name: "StageKit", targets: ["StageKit"]),
     ],

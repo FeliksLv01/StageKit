@@ -274,15 +274,15 @@ struct StageArchitectureTests {
 
         let pool = HandoffPool()
         let takenToken = PlayerToken()
-        pool.deposit(takenToken, for: "room-1", ttl: .milliseconds(200)) { $0.stopped = true }
+        pool.deposit(takenToken, for: "room-1", ttl: 0.2) { $0.stopped = true }
 
         let retrieved = pool.take(for: "room-1", as: PlayerToken.self)
         #expect(retrieved === takenToken)
         #expect(pool.take(for: "room-1", as: PlayerToken.self) == nil)
 
         let expiredToken = PlayerToken()
-        pool.deposit(expiredToken, for: "room-2", ttl: .milliseconds(40)) { $0.stopped = true }
-        try await Task.sleep(for: .milliseconds(100))
+        pool.deposit(expiredToken, for: "room-2", ttl: 0.04) { $0.stopped = true }
+        try await Task.sleep(nanoseconds: 100_000_000)
         #expect(expiredToken.stopped == true)
         #expect(takenToken.stopped == false)
     }

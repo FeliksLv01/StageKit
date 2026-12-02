@@ -1,7 +1,7 @@
 # StageKit
 
 [![Swift](https://img.shields.io/badge/Swift-6.4-orange.svg?style=flat-square)](https://swift.org)
-[![Platforms](https://img.shields.io/badge/Platforms-iOS%2017%2B%20%7C%20macOS%2014%2B-blue.svg?style=flat-square)](https://developer.apple.com)
+[![Platform](https://img.shields.io/badge/Platform-iOS%2015%2B-blue.svg?style=flat-square)](https://developer.apple.com)
 [![License](https://img.shields.io/badge/License-MIT-green.svg?style=flat-square)](LICENSE)
 
 **English** | [中文](README_CN.md)
@@ -50,8 +50,7 @@ flowchart LR
 | Requirement | Minimum Version |
 | :--- | :--- |
 | Swift | 6.4 (Xcode 27+) |
-| iOS | 17.0+ |
-| macOS | 14.0+ |
+| iOS | 15.0+ |
 
 ---
 
@@ -61,7 +60,7 @@ Add `StageKit` via Swift Package Manager in your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/FeliksLv01/PageComponentKit.git", from: "1.0.0")
+    .package(url: "https://github.com/FeliksLv01/StageKit.git", from: "1.0.0")
 ],
 targets: [
     .target(
