@@ -83,6 +83,10 @@ final class RoomPlaybackResource {
         }
     }
 
+    func mute() {
+        player.isMuted = true
+    }
+
     func play() {
         wantsPlayback = true
         if pendingSeek == nil { player.play() }

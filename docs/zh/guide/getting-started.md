@@ -32,7 +32,7 @@ targets: [
 
 ## 1. 定义组件
 
-使用 `@Component` 宏标注组件类，编译期自动生成 `Component` 协议遵循、短横线 `ComponentID`（如 `RoomTitleComponent` → `"room-title"`）和 `@Injected` 依赖清单。
+使用 `@Component` 宏标注组件类，编译期自动生成 `Component` 协议遵循、短横线 `ComponentID`（如 `RoomTitleComponent` → `"room-title"`）以及 `@Injected` 和 `@StoreState` 的绑定清单。
 
 直接声明 `lazy var view = ...` 暴露根视图，无需手写 `makeView()`——`StageRuntime` 只在挂载时才读取 `view`，保持完整懒加载。
 
@@ -41,21 +41,24 @@ import Combine
 import StageKit
 import UIKit
 
-extension StoreKey where Value == String {
-    static let roomTitle = StoreKey("room.title")
+@MainActor
+final class RoomState: StageState {
+    @Published var title = ""
+    @Published var isLinked = false
 }
 
-extension StoreKey where Value == Bool {
-    static let isLinked = StoreKey("room.isLinked")
+extension Store {
+    var room: RoomState { state() }
 }
 
 @Component
 final class RoomTitleComponent {
+    @StoreState private var room: RoomState
     lazy var view = UILabel()
     private var cancellables: Set<AnyCancellable> = []
 
     func bind(_ context: Context) {
-        context.store.subscribe(to: .roomTitle, replayCached: true) { [weak self] title in
+        room.$title.sink { [weak self] title in
             self?.view.text = title
         }.store(in: &cancellables)
     }
@@ -72,7 +75,7 @@ final class MicPanelComponent {
     }()
 
     static func isActive(in store: Store) -> Bool {
-        store[.isLinked] == true
+        store.room.isLinked
     }
 }
 ```
@@ -103,8 +106,8 @@ struct RoomStage: Stage {
 let runtime = try StageRuntime(RoomStage())
 let vc = StageViewController(runtime: runtime, layout: RoomFrameLayout())
 try runtime.enter(session: "room-1") { store in
-    store[.roomTitle] = "晚间直播"
-    store[.isLinked] = true
+    store.room.title = "晚间直播"
+    store.room.isLinked = true
 }
 ```
 

@@ -4,15 +4,16 @@ import UIKit
 
 @Component("room-event")
 final class RoomEventWidgetComponent {
+    @StoreState private var session: RoomSessionState
     lazy var view = RoomEventWidgetView()
     private var cancellables: Set<AnyCancellable> = []
 
     static func isActive(in store: Store) -> Bool {
-        store[.roomState]?.mode == .full
+        store.session.roomState?.mode == .full
     }
 
     func bind(_ context: Context) {
-        context.store.subscribe(to: .roomState, replayCached: true) { [weak self] state in
+        session.$roomState.compactMap { $0 }.sink { [weak self] state in
             self?.view.update(state.room.kind)
         }.store(in: &cancellables)
     }
@@ -78,7 +79,7 @@ final class GiftEffectComponent {
     private var giftSubscription: AnyCancellable?
 
     static func isActive(in store: Store) -> Bool {
-        store[.roomState]?.mode == .full
+        store.session.roomState?.mode == .full
     }
 
     func bind(_ context: Context) {

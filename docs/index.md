@@ -22,7 +22,7 @@ features:
   - title: Lazy, Macro-Validated Scoped DI
     details: "@Injected is lazy by default. Non-optional properties are validated at runtime apply; optional types resolve safely to nil. Supports service-to-service DI, 4 lifecycle scopes, and clean coexistence with Factory."
   - title: Combine Store & Zero Global State Coupling
-    details: Session-scoped Combine Store (set, emit, publisher, subscribe) with zero monolithic State generic — components subscribe only to what they need and reuse cleanly across pages.
+    details: Session-scoped StageState slices with @Published properties and typed Combine events with zero monolithic State generic — components subscribe only to what they need and reuse cleanly across pages.
   - title: Infinite-Feed Ready
     details: Built-in Visibility state machine (offScreen, onScreen, willCenter, centered) and TTL-guarded HandoffPool for seamless preview-to-fullscreen player transitions.
 ---

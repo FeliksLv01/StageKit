@@ -16,7 +16,7 @@ final class DynamicWidgetComponent {
     }()
 
     static func isActive(in store: Store) -> Bool {
-        guard let state = store[.roomState] else { return false }
+        guard let state = store.session.roomState else { return false }
         return state.mode == .full && state.activity.usesDynamicLayout && state.activity.showsWidget
     }
 }

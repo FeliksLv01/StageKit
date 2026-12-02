@@ -7,7 +7,7 @@ final class PreviewEntranceComponent {
     lazy var view = PreviewEntranceView()
 
     static func isActive(in store: Store) -> Bool {
-        store[.roomState]?.mode == .preview
+        store.session.roomState?.mode == .preview
     }
 
     func bind(_ context: Context) {

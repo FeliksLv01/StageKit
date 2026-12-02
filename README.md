@@ -15,7 +15,7 @@ A macro-powered, high-performance **UIKit componentization & infinite-feed conta
 
 - **Pluggable `StageLayout` (Zero Layout Lock-In)**: `StageCanvas` mounts all active component views flat in z-order and delegates positioning to a swappable `StageLayout`. Choose **flat native `UILayoutGuide` + Auto Layout / SnapKit** (automatic multi-line text resizing, `keyboardLayoutGuide`, RTL, cross-component relative constraints) or **pure `CGRect` Frame / PinLayout / Yoga** in `layoutSubviews` — with zero `UIStackView` and zero wrapper views.
 - **Business-Data-Driven & Hot-Swappable**: Layouts read `context.store` and subscribe to Combine publishers for high-frequency local signals (e.g. keyboard offset, clean-screen mode, server JSON specs). Swapping `canvas.layout` at runtime reuses all active component instances and `UIView`s.
-- **Combine-Backed `Store` & Zero Global `State` Coupling**: Components are decoupled from any monolithic page state — subscribe only to the `StoreKey`s or `Service`s you care about via standard Combine `AnyCancellable`, plus zero-runtime-hack `context.component(conformingTo:)` lookups.
+- **Combine-Backed `Store` & Zero Global `State` Coupling**: Components are decoupled from any monolithic page state — subscribe only to the `@Published` properties or `Service`s you care about via standard Combine `AnyCancellable`, plus zero-runtime-hack `context.component(conformingTo:)` lookups.
 - **Lazy, Macro-Validated Scoped DI**: `@Injected` (lazy by default; non-optional for required, optional types for weak dependencies), service-to-service factory DI (`register { resolver in ... }`), and 4 scopes (`.unique`, `.shared`, `.cached`, `.runtime`).
 - **Infinite-Feed Lifecycle & Resource Handoff**: Built-in `Visibility` (`.offScreen` / `.onScreen` / `.willCenter` / `.centered`) and TTL-guarded `HandoffPool` for seamless preview-to-fullscreen player transfers.
 
@@ -37,7 +37,7 @@ flowchart LR
 | Component & service registration, optional z-order selector | `Stage`, `ComponentRegistry`, `@ComponentListBuilder` |
 | Pluggable layout strategy & `UILayoutGuide` context | `StageLayout`, `StageLayoutContext`, `AnchorID` |
 | Flat UIKit canvas & automatic VC lifecycle forwarding | `StageCanvas`, `StageViewController` |
-| Combine-backed reactive KV store & TTL resource handoff | `Store`, `StoreKey`, `HandoffPool` |
+| Typed domain state & Combine events & TTL resource handoff | `Store`, `StageState`, `@StoreState`, `HandoffPool` |
 | Scoped services, service-to-service DI & lazy injection | `Service`, `Services`, `@Injected` |
 | Diffing, reuse, visibility & session orchestration | `StageRuntime`, `Visibility` |
 
@@ -80,21 +80,24 @@ import Combine
 import StageKit
 import UIKit
 
-extension StoreKey where Value == String {
-    static let roomTitle = StoreKey("room.title")
+@MainActor
+final class RoomState: StageState {
+    @Published var title = ""
+    @Published var isLinked = false
 }
 
-extension StoreKey where Value == Bool {
-    static let isLinked = StoreKey("room.isLinked")
+extension Store {
+    var room: RoomState { state() }
 }
 
 @Component
 final class RoomTitleComponent {
+    @StoreState private var room: RoomState
     lazy var view = UILabel()
     private var cancellables: Set<AnyCancellable> = []
 
     func bind(_ context: Context) {
-        context.store.subscribe(to: .roomTitle, replayCached: true) { [weak self] title in
+        room.$title.sink { [weak self] title in
             self?.view.text = title
         }.store(in: &cancellables)
     }
@@ -107,7 +110,7 @@ final class MicPanelComponent {
     lazy var view = UILabel()
 
     static func isActive(in store: Store) -> Bool {
-        store[.isLinked] == true
+        store.room.isLinked
     }
 }
 
@@ -133,8 +136,8 @@ final class RoomFrameLayout: StageLayout {
 let runtime = try StageRuntime(RoomStage())
 let viewController = StageViewController(runtime: runtime, layout: RoomFrameLayout())
 try runtime.enter(session: "room-1") { store in
-    store[.roomTitle] = "Evening Live"
-    store[.isLinked] = true
+    store.room.title = "Evening Live"
+    store.room.isLinked = true
 }
 ```
 
@@ -172,7 +175,7 @@ extension Services {
 - `@Injected` is **lazy by default** — services are not instantiated during `init()` or `bind(_:)`, only on first property read.
 - Declare an optional property (`@Injected(\.analytics) private var analytics: (any Analytics)?`) for feature-flagged services that resolve to `nil` when unregistered.
 - **Coexisting with [Factory](https://github.com/hmlongco/Factory)**: Bridge app-level dependencies inside `autoRegister(in:)` (so component files only `import StageKit`), or qualify `@Factory.Injected` and `@StageKit.Injected` when importing both in the same file.
-- Use `context.store.set(true, for: .liveShouldMute)` (cached state), `context.store.emit(event, for: .giftSent)` (transient event), `context.store.publisher(for:)` (Combine), and `context.component(conformingTo:)` for decoupled communication.
+- Observe the title with `room.$title`. Send transient events with `store.emit(event)` and subscribe with `store.publisher(for:)`.
 
 ---
 

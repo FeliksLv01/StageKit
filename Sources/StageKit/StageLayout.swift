@@ -65,7 +65,7 @@ public struct StageLayoutContext {
     /// Active component IDs in back-to-front z-order.
     public let componentIDs: [ComponentID]
 
-    /// Session-scoped Combine `Store` for reading cached layout data and subscribing to high-frequency signals.
+    /// Session-scoped Combine `Store` for reading layout state slices and subscribing to typed events.
     public let store: Store
 
     /// Safe-area insets respected by `canvas` (automatically reflects `usesLayoutMarginsAsSafeArea`).

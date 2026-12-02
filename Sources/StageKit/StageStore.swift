@@ -1,115 +1,112 @@
 import Combine
 import Foundation
 
-/// A strongly typed key for storing state and publishing Combine events in `Store`.
-public struct StoreKey<Value>: Hashable, Sendable {
-    public let name: String
-
-    public init(_ name: String) {
-        self.name = name
-    }
-
-    public static func == (lhs: StoreKey<Value>, rhs: StoreKey<Value>) -> Bool {
-        lhs.name == rhs.name
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(name)
-    }
+/// A session-scoped domain object. Use Combine's `@Published` for observable properties.
+@MainActor
+public protocol StageState: AnyObject {
+    init()
 }
 
-/// A session-scoped, type-safe reactive state & event store powered by Combine.
-///
-/// - Use ``set(_:for:)`` (or subscript) for cached state that late-mounted components can read or replay.
-/// - Use ``emit(_:for:)`` for transient events that should not be cached.
-/// - Subscribe with ``publisher(for:replayCached:)`` or ``subscribe(to:replayCached:handler:)`` using standard Combine `AnyCancellable`.
+/// Shares domain state within a session and delivers transient events by type.
 @MainActor
 public final class Store {
-    private struct StorageKey: Hashable {
-        let name: String
-        let type: ObjectIdentifier
-    }
-
-    private var cachedValues: [StorageKey: Any] = [:]
-    private var subjects: [StorageKey: PassthroughSubject<Any, Never>] = [:]
+    private var states: [ObjectIdentifier: AnyObject] = [:]
+    private var subjects: [ObjectIdentifier: AnyObject] = [:]
 
     public init() {}
 
-    /// Stores `value` in the session cache and publishes it to all active Combine subscribers of `key`.
-    public func set<Value>(_ value: Value, for key: StoreKey<Value>) {
-        let storageKey = StorageKey(name: key.name, type: ObjectIdentifier(Value.self))
-        cachedValues[storageKey] = value
-        subjects[storageKey]?.send(value)
+    /// Returns the session's instance, creating it on first access.
+    public func state<S: StageState>(_ type: S.Type = S.self) -> S {
+        if let cached = existing(type) { return cached }
+        let instance = type.init()
+        states[ObjectIdentifier(type)] = instance
+        return instance
     }
 
-    /// Publishes a transient event `value` to all active subscribers of `key` without caching it.
-    public func emit<Value>(_ value: Value, for key: StoreKey<Value>) {
-        let storageKey = StorageKey(name: key.name, type: ObjectIdentifier(Value.self))
-        subjects[storageKey]?.send(value)
+    /// Installs a custom instance under its static type.
+    public func set<S: AnyObject>(_ state: S) {
+        states[ObjectIdentifier(S.self)] = state
     }
 
-    /// Reads or writes the cached value for `key`. Setting `nil` removes the cached value.
-    public subscript<Value>(_ key: StoreKey<Value>) -> Value? {
-        get {
-            value(for: key)
+    public func existing<S: AnyObject>(_ type: S.Type = S.self) -> S? {
+        states[ObjectIdentifier(type)] as? S
+    }
+
+    public func remove<S: AnyObject>(_ type: S.Type) {
+        states.removeValue(forKey: ObjectIdentifier(type))
+    }
+
+    /// Delivers an event synchronously to current subscribers.
+    public func emit<Event>(_ event: Event) {
+        let subject = subjects[ObjectIdentifier(Event.self)] as? PassthroughSubject<Event, Never>
+        subject?.send(event)
+    }
+
+    public func publisher<Event>(for type: Event.Type = Event.self) -> AnyPublisher<Event, Never> {
+        let key = ObjectIdentifier(type)
+        if let subject = subjects[key] as? PassthroughSubject<Event, Never> {
+            return subject.eraseToAnyPublisher()
         }
-        set {
-            if let newValue {
-                set(newValue, for: key)
-            } else {
-                removeValue(for: key)
-            }
-        }
+        let subject = PassthroughSubject<Event, Never>()
+        subjects[key] = subject
+        return subject.eraseToAnyPublisher()
     }
 
-    /// Returns the last cached value stored for `key`, if any.
-    public func value<Value>(for key: StoreKey<Value>) -> Value? {
-        let storageKey = StorageKey(name: key.name, type: ObjectIdentifier(Value.self))
-        return cachedValues[storageKey] as? Value
-    }
-
-    /// Removes any cached value stored for `key`.
-    public func removeValue<Value>(for key: StoreKey<Value>) {
-        let storageKey = StorageKey(name: key.name, type: ObjectIdentifier(Value.self))
-        cachedValues.removeValue(forKey: storageKey)
-    }
-
-    /// Returns a Combine publisher emitting values sent for `key`.
-    /// Set `replayCached: true` to immediately emit the current cached value upon subscription.
-    public func publisher<Value>(
-        for key: StoreKey<Value>,
-        replayCached: Bool = false
-    ) -> AnyPublisher<Value, Never> {
-        let storageKey = StorageKey(name: key.name, type: ObjectIdentifier(Value.self))
-        let subject = subjects[storageKey] ?? {
-            let created = PassthroughSubject<Any, Never>()
-            subjects[storageKey] = created
-            return created
-        }()
-
-        let stream = subject.compactMap { $0 as? Value }
-        if replayCached, let cached = cachedValues[storageKey] as? Value {
-            return Publishers.Concatenate(prefix: Just(cached), suffix: stream)
-                .eraseToAnyPublisher()
-        }
-        return stream.eraseToAnyPublisher()
-    }
-
-    /// Convenience Combine subscription returning an `AnyCancellable`.
-    public func subscribe<Value>(
-        to key: StoreKey<Value>,
-        replayCached: Bool = false,
-        handler: @escaping @MainActor (Value) -> Void
+    public func subscribe<Event>(
+        to type: Event.Type = Event.self,
+        handler: @escaping @MainActor (Event) -> Void
     ) -> AnyCancellable {
-        publisher(for: key, replayCached: replayCached).sink { value in
-            handler(value)
-        }
+        publisher(for: type).sink { handler($0) }
     }
 
-    /// Clears all cached values (automatically called when switching sessions or closing the runtime).
-    /// Active Combine subjects remain intact so long-lived subscribers (such as `StageLayout`) survive session switches.
+    /// Releases all state objects while retaining event subscriptions.
     public func clear() {
-        cachedValues.removeAll()
+        states.removeAll()
+    }
+
+    func replaceStates(with other: Store) {
+        states = other.states
+    }
+}
+
+@MainActor
+public protocol StoreInjection: AnyObject {
+    func bind(to store: Store)
+    func unbind()
+}
+
+/// Resolves a state slice from the component's current session.
+@MainActor
+@propertyWrapper
+public final class StoreState<Value>: StoreInjection {
+    private weak var store: Store?
+    private let resolve: @MainActor (Store) -> Value
+    private let fallbackUnbound: (@MainActor () -> Value)?
+
+    public init() where Value: StageState {
+        resolve = { $0.state(Value.self) }
+        fallbackUnbound = nil
+    }
+
+    public init<Wrapped: AnyObject>() where Value == Wrapped? {
+        resolve = { $0.existing(Wrapped.self) }
+        fallbackUnbound = { nil }
+    }
+
+    public var wrappedValue: Value {
+        guard let store else {
+            if let fallbackUnbound { return fallbackUnbound() }
+            preconditionFailure("@StoreState<\(Value.self)> accessed before component was bound to a session.")
+        }
+        return resolve(store)
+    }
+
+    public func bind(to store: Store) {
+        self.store = store
+    }
+
+    public func unbind() {
+        store = nil
     }
 }
 

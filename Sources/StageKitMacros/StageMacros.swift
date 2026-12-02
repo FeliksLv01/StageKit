@@ -50,15 +50,24 @@ struct ComponentMacro: MemberMacro, ExtensionMacro {
         var types: [String] = []
         var paths: [String] = []
         var wrappers: [String] = []
+        var storeWrappers: [String] = []
         for member in declaration.memberBlock.members {
             guard let property = member.decl.as(VariableDeclSyntax.self),
                   let injection = property.attributes.compactMap({ $0.as(AttributeSyntax.self) }).first(where: {
                       let name = $0.attributeName.trimmedDescription
-                      return name == "Injected" || name == "StageKit.Injected"
+                      return ["Injected", "StageKit.Injected", "StoreState", "StageKit.StoreState"].contains(name)
                   }) else { continue }
+            let isStoreState = ["StoreState", "StageKit.StoreState"].contains(injection.attributeName.trimmedDescription)
             guard property.bindings.count == 1, let binding = property.bindings.first,
                   let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text else {
-                throw MacroExpansionErrorMessage("@Injected needs a single stored property.")
+                throw MacroExpansionErrorMessage("@\(isStoreState ? "StoreState" : "Injected") needs a single stored property.")
+            }
+            if isStoreState {
+                guard binding.accessorBlock == nil else {
+                    throw MacroExpansionErrorMessage("@StoreState needs a single stored property.")
+                }
+                storeWrappers.append("_\(name)")
+                continue
             }
             let isOptional = binding.typeAnnotation.map { isOptionalType($0.type) } ?? false
             if !isOptional {
@@ -83,6 +92,9 @@ struct ComponentMacro: MemberMacro, ExtensionMacro {
         }
         if !wrappers.isEmpty {
             members.append("\(raw: access)var serviceInjections: [any StageKit.ServiceInjection] { [\(raw: wrappers.joined(separator: ", "))] }")
+        }
+        if !storeWrappers.isEmpty {
+            members.append("\(raw: access)var storeInjections: [any StageKit.StoreInjection] { [\(raw: storeWrappers.joined(separator: ", "))] }")
         }
         return members
     }

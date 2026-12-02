@@ -2,14 +2,11 @@ import Combine
 import StageKit
 import Testing
 
-private extension StoreKey where Value == Bool {
-    static let liveShouldMute = StoreKey("live.shouldMute")
-    static let showOptionalComponent = StoreKey("arch.showOptional")
-    static let useExplicitOverride = StoreKey("arch.useExplicitOverride")
-}
-
-private extension StoreKey where Value == String {
-    static let quickNote = StoreKey("live.quickNote")
+@MainActor
+private final class FeatureState: StageState {
+    @Published var showOptionalComponent = false
+    var useExplicitOverride = false
+    @Published var quickNote: String?
 }
 
 @MainActor
@@ -41,7 +38,7 @@ private final class BaseService: BaseServiceProtocol, Service {
     let tag: String
     var stops = 0
 
-    init(tag: String = "base") { self.tag = tag }
+    init(tag: String) { self.tag = tag }
     func start(in session: SessionID) {}
     func stop() { stops += 1 }
 }
@@ -64,16 +61,22 @@ private extension Services {
     var optionalFeature: ServiceEntry<any OptionalFeatureProtocol> { service() }
 }
 
+private struct MuteEvent { let muted: Bool }
+
 private final class DummyView {}
+private final class CustomState {}
 
 @MainActor
 @Component
 private final class AudioComponent: AudioSource, BroadcastListener {
+    @StoreState var chat: FeatureState
+    @StageKit.StoreState var custom: CustomState?
     @Injected(\.dependentService) private var dependent
     @Injected(\.optionalFeature) private var optionalFeature: (any OptionalFeatureProtocol)?
     @Injected private var optionalByType: (any OptionalFeatureProtocol)?
 
     let streamName = "hls://room"
+    var notes: [String] = []
     var mutedEvents: [Bool] = []
     var receivedPings: [String] = []
     var visibilities: [Visibility] = []
@@ -81,8 +84,11 @@ private final class AudioComponent: AudioSource, BroadcastListener {
 
     func bind(_ context: Context) {
         #expect(dependent.resolvedTag == "base")
-        context.store.subscribe(to: .liveShouldMute) { [weak self] muted in
-            self?.mutedEvents.append(muted)
+        chat.$quickNote.compactMap { $0 }.sink { [weak self] note in
+            self?.notes.append(note)
+        }.store(in: &cancellables)
+        context.store.subscribe(to: MuteEvent.self) { [weak self] event in
+            self?.mutedEvents.append(event.muted)
         }.store(in: &cancellables)
     }
 
@@ -116,10 +122,11 @@ private final class OverlayPeerComponent: BroadcastListener {
     }
 
     static func isActive(in store: Store) -> Bool {
-        store[.showOptionalComponent] == true
+        store.state(FeatureState.self).showOptionalComponent
     }
 
     func bind(_ context: Context) {
+        context.store.state(FeatureState.self).quickNote = "overlay bound"
         discoveredStreamName = context.component(conformingTo: (any AudioSource).self)?.streamName
     }
 
@@ -153,34 +160,91 @@ private struct ArchPage: Stage {
     }
 
     static func components(in store: Store) -> [ComponentID]? {
-        store[.useExplicitOverride] == true ? [AudioComponent.id] : nil
+        store.state(FeatureState.self).useExplicitOverride ? [AudioComponent.id] : nil
     }
 }
 
 @Suite(.serialized)
 @MainActor
 struct StageArchitectureTests {
-    @Test func storeSupportsCombinePublishersCachingAndTransientEvents() {
+    @Test func lazySlicesAndCustomInstances() {
         let store = Store()
-        var received: [String] = []
+        #expect(store.existing(FeatureState.self) == nil)
+        let state: FeatureState = store.state()
+        #expect(state === store.state(FeatureState.self))
+        let replacement = FeatureState()
+        store.set(replacement)
+        #expect(store.state(FeatureState.self) === replacement)
 
-        store.set("cached-note", for: .quickNote)
-        #expect(store[.quickNote] == "cached-note")
+        let custom = BaseService(tag: "custom")
+        store.set(custom)
+        #expect(store.existing(BaseService.self) === custom)
+        store.remove(BaseService.self)
+        #expect(store.existing(BaseService.self) == nil)
+        #expect(store.state(FeatureState.self) === replacement)
+    }
 
-        do {
-            let sub = store.publisher(for: .quickNote, replayCached: true)
-                .sink { received.append($0) }
-            _ = sub
-            store.emit("transient-note", for: .quickNote)
-        }
+    @Test func storeStateRebindsPublishedStateAndReleasesSessionSlices() throws {
+        let runtime = try StageRuntime(ArchPage(baseInstance: BaseService(tag: "base")))
+        try runtime.enter(session: "A")
+        let audio = try #require(runtime.component(conformingTo: AudioComponent.self))
+        weak var previousSlice = audio.chat
+        runtime.store.state(FeatureState.self).quickNote = "A"
+        #expect(audio.notes == ["A"])
 
-        // AnyCancellable deallocated -> should no longer receive updates.
-        store.emit("after-cancel", for: .quickNote)
-        #expect(received == ["cached-note", "transient-note"])
-        #expect(store[.quickNote] == "cached-note")
+        try runtime.enter(session: "B") { $0.state(FeatureState.self).quickNote = "B" }
+        #expect(runtime.component(conformingTo: AudioComponent.self) === audio)
+        #expect(previousSlice == nil)
+        #expect(audio.chat === runtime.store.state(FeatureState.self))
+        #expect(audio.notes == ["A", "B"])
 
-        store[.quickNote] = nil
-        #expect(store[.quickNote] == nil)
+        previousSlice = audio.chat
+        try runtime.close()
+        #expect(previousSlice == nil)
+    }
+
+    @Test func optionalStoreStateTracksInstalledInstanceAndUnbinds() throws {
+        let runtime = try StageRuntime(ArchPage(baseInstance: BaseService(tag: "base")))
+        try runtime.enter(session: "A")
+        let audio = try #require(runtime.component(conformingTo: AudioComponent.self))
+        #expect(audio.custom == nil)
+        let custom = CustomState()
+        runtime.store.set(custom)
+        #expect(audio.custom === custom)
+        runtime.store.remove(CustomState.self)
+        #expect(audio.custom == nil)
+        try runtime.close()
+        runtime.store.set(custom)
+        #expect(audio.custom == nil)
+    }
+
+    @Test func preparedSlicesAndEventSubscriptionsAcrossSessions() throws {
+        let runtime = try StageRuntime(ArchPage(baseInstance: BaseService(tag: "base")))
+        var events: [String] = []
+        let subscription = runtime.store.publisher(for: String.self).sink { events.append($0) }
+        try runtime.enter(session: "A")
+        let first = runtime.store.state(FeatureState.self)
+        first.quickNote = "old"
+        runtime.store.emit("first")
+        var lateEvents: [String] = []
+        let late = runtime.store.subscribe(to: String.self) { lateEvents.append($0) }
+
+        var prepared: [FeatureState] = []
+        try runtime.enter(session: "B") { prepared.append($0.state(FeatureState.self)) }
+        let second = runtime.store.state(FeatureState.self)
+        #expect(prepared.count == 1)
+        #expect(prepared.first === second)
+        #expect(first !== second)
+        #expect(second.quickNote == nil)
+        runtime.store.emit(42)
+        runtime.store.emit("second")
+        subscription.cancel()
+        late.cancel()
+        #expect(events == ["first", "second"])
+        #expect(lateEvents == ["second"])
+        try runtime.close()
+        #expect(runtime.store.existing(FeatureState.self) == nil)
+        #expect(runtime.store.state(FeatureState.self) !== second)
     }
 
     @Test func storeReloadRuntimeScopeServiceDIAndProtocolLookupWorkTogether() throws {
@@ -188,7 +252,7 @@ struct StageArchitectureTests {
         let base = BaseService(tag: "base")
         let runtime = try StageRuntime(ArchPage(registerOptional: false, baseInstance: base))
 
-        try runtime.enter(session: "room-A") { $0[.showOptionalComponent] = false }
+        try runtime.enter(session: "room-A") { $0.state(FeatureState.self).showOptionalComponent = false }
         #expect(runtime.componentIDs == [AudioComponent.id])
         #expect(OverlayPeerComponent.initCount == 0)
 
@@ -196,14 +260,17 @@ struct StageArchitectureTests {
         #expect(audio.hasOptionalFeature == false)
 
         // Combine Store messaging works between host and components without calling enter/reload.
-        runtime.store.emit(true, for: .liveShouldMute)
+        runtime.store.emit(MuteEvent(muted: true))
         #expect(audio.mutedEvents == [true])
 
         // Enabling optional component and calling reload activates OverlayPeerComponent without rebinding AudioComponent.
-        runtime.store[.showOptionalComponent] = true
+        runtime.store.state(FeatureState.self).showOptionalComponent = true
         try runtime.reload()
         #expect(runtime.componentIDs == [AudioComponent.id, OverlayPeerComponent.id])
         let peer = try #require(runtime.component(conformingTo: OverlayPeerComponent.self))
+        #expect(audio.notes == ["overlay bound"])
+        runtime.store.state(FeatureState.self).showOptionalComponent = false
+        #expect(audio.notes == ["overlay bound"])
         #expect(peer.discoveredStreamName == "hls://room")
 
         // Protocol broadcast hits all conforming active components.
@@ -214,13 +281,13 @@ struct StageArchitectureTests {
         #expect(peer.receivedPings == ["hello"])
 
         // Switching sessions preserves .runtime scoped service and clears store cache.
-        runtime.store[.quickNote] = "room-A-note"
-        try runtime.enter(session: "room-B") { $0[.showOptionalComponent] = true }
+        runtime.store.state(FeatureState.self).quickNote = "room-A-note"
+        try runtime.enter(session: "room-B") { $0.state(FeatureState.self).showOptionalComponent = true }
         #expect(base.stops == 0)
-        #expect(runtime.store[.quickNote] == nil)
+        #expect(runtime.store.state(FeatureState.self).quickNote == "overlay bound")
 
         // Explicit selector overrides self-declarations.
-        runtime.store[.useExplicitOverride] = true
+        runtime.store.state(FeatureState.self).useExplicitOverride = true
         try runtime.reload()
         #expect(runtime.componentIDs == [AudioComponent.id])
 
@@ -230,7 +297,7 @@ struct StageArchitectureTests {
     }
 
     @Test func optionalInjectedResolvesWhenRegistered() throws {
-        let runtime = try StageRuntime(ArchPage(registerOptional: true, baseInstance: BaseService()))
+        let runtime = try StageRuntime(ArchPage(registerOptional: true, baseInstance: BaseService(tag: "base")))
         try runtime.enter(session: "room-A")
         let audio = try #require(runtime.component(conformingTo: AudioComponent.self))
         #expect(audio.hasOptionalFeature == true)
@@ -238,7 +305,7 @@ struct StageArchitectureTests {
     }
 
     @Test func feedVisibilityForwardsToActiveComponents() throws {
-        let runtime = try StageRuntime(ArchPage(registerOptional: false, baseInstance: BaseService()))
+        let runtime = try StageRuntime(ArchPage(registerOptional: false, baseInstance: BaseService(tag: "base")))
         try runtime.enter(session: "room-A")
         let audio = try #require(runtime.component(conformingTo: AudioComponent.self))
 

@@ -122,10 +122,10 @@ final class RoomViewController: UIViewController {
         let oldStage = runtime.view(for: RoomComponent.self)
         do {
             try runtime.enter(session: state.room.id) { store in
-                store[.roomState] = state
-                store[.chatMessages] = state.room.seedMessages + state.activity.messages
-                store[.isLinked] = state.activity.linked
-                store[.mediaURL] = state.activity.mediaURL
+                store.session.roomState = state
+                store.chat.messages = state.room.seedMessages + state.activity.messages
+                store.link.isLinked = state.activity.linked
+                store.session.mediaURL = state.activity.mediaURL
             }
         } catch {
             setEvent("布局加载失败 · \(error)")
@@ -225,6 +225,7 @@ final class RoomViewController: UIViewController {
                 self?.onAction?(.send(String(text.prefix(100))))
             }
         case .link:
+            runtime.store.emit(RoomMutePulseEvent())
             onAction?(.link)
         case .requestSong:
             showTextInput(title: "点一首歌", placeholder: "输入歌名", actionTitle: "点歌", id: "room.song.input") { [weak self] text in

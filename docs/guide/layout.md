@@ -97,8 +97,8 @@ canvas.layout = isLandscape ? LandscapeRoomLayout() : LiveRoomFrameLayout()
 
 `StageLayoutContext` exposes the session-scoped Combine `store`:
 
-- Read cached values directly via `ctx.store[.myKey]` inside `update(in:)` or `layoutSubviews(in:)`.
-- Subscribe via `ctx.store.publisher(for: .keyboardHeight)` inside `prepare(in:)` for high-frequency local signals (keyboard offset, clean-screen mode, drag position) without triggering `runtime.reload()`.
+- Read cached values directly via `ctx.store.room.isLinked` inside `update(in:)` or `layoutSubviews(in:)`.
+- Subscribe via `ctx.store.publisher(for: KeyboardHeightChanged.self)` inside `prepare(in:)` for high-frequency local signals (keyboard offset, clean-screen mode, drag position) without triggering `runtime.reload()`.
 
 ## External Containers (React Native / Placeholders)
 

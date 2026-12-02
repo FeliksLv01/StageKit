@@ -13,26 +13,37 @@
 
 通过 `runtime.setVisibility(_:)` 或 `canvas.setVisibility(_:)` 透传分页事件，组件实现 `visibilityDidChange(_:)` 响应。
 
-## Combine 响应式存储（`Store` & `StoreKey`）
+## 状态切片与瞬态事件
 
-`Store` 是会话级、基于 Combine 的强类型响应式 KV 存储（切换 Session 或 `runtime.close()` 时自动清空缓存）：
+`Store` 在首次读取时创建领域状态。同一会话共享同一实例。切换会话或调用 `runtime.close()` 时会移除状态切片。组件在 `bind(_:)` 中订阅当前实例，在 `unbind()` 中取消订阅。按类型订阅的事件可跨会话接收，只投递给发送时的订阅者。
 
 ```swift
-extension StoreKey where Value == Bool {
-    static let liveShouldMute = StoreKey("live.shouldMute")
+@MainActor
+final class PlaybackState: StageState {
+    @Published var isMuted = false
 }
 
-// 写入缓存状态并通知订阅方
-context.store.set(true, for: .liveShouldMute)
+struct MutePulse {}
 
-// 发送瞬态事件（不缓存）
-context.store.emit(true, for: .liveShouldMute)
+@Component
+final class MuteIndicatorComponent {
+    @StoreState private var playback: PlaybackState
+    lazy var view = UILabel()
+    private var cancellables: Set<AnyCancellable> = []
 
-// 使用标准 Combine AnyCancellable 订阅
-context.store.publisher(for: .liveShouldMute, replayCached: true)
-    .removeDuplicates()
-    .sink { muted in player.isMuted = muted }
-    .store(in: &cancellables)
+    func bind(_ context: Context) {
+        playback.$isMuted.removeDuplicates().sink { [weak self] muted in
+            self?.view.isHidden = !muted
+        }.store(in: &cancellables)
+        context.store.subscribe(to: MutePulse.self) { [weak self] _ in
+            self?.playback.isMuted = true
+        }.store(in: &cancellables)
+    }
+
+    func unbind() { cancellables.removeAll() }
+}
+
+runtime.store.emit(MutePulse())
 ```
 
 ## 组件间协议查找

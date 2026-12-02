@@ -15,7 +15,7 @@
 
 - **可插拔 `StageLayout`（不绑死布局引擎）**：`StageCanvas` 将所有活跃组件视图按 z-order 平铺挂载，排版职责完全抽离给独立的 `StageLayout`。可自由选择 **扁平原生 `UILayoutGuide` + Auto Layout / SnapKit**（多行文本自动换行重排、`keyboardLayoutGuide`、RTL、跨组件相对约束原生全支持），或 **纯 `CGRect` Frame / PinLayout / Yoga**——零 `UIStackView`、零隐式包装 View。
 - **业务数据驱动 & 运行期热切换**：`StageLayoutContext` 提供会话级 `store`（支持 Combine 订阅键盘高度、清屏态、动态 JSON 等高频局部信号）；运行期直接替换 `canvas.layout` 即可切换 Frame / SnapKit 或横竖屏布局，所有组件实例与 `UIView` 100% 复用。
-- **Combine 驱动 `Store` & 零全局 `State` 耦合**：彻底移除巨型页面 `State` 泛型，组件只订阅自己关心的 `StoreKey` 或 `Service`（原生 Combine `AnyCancellable`），配合零 runtime 魔法的 `context.component(conformingTo:)`，实现跨页面组件复用与精准局部刷新。
+- **Combine 驱动 `Store` & 零全局 `State` 耦合**：彻底移除巨型页面 `State` 泛型，组件只订阅自己关心的 `@Published` 属性 或 `Service`（原生 Combine `AnyCancellable`），配合零 runtime 魔法的 `context.component(conformingTo:)`，实现跨页面组件复用与精准局部刷新。
 - **默认懒加载、编译期校验的 4 档作用域 DI**：`@Injected` 默认懒加载（非空为强依赖、可空类型为弱依赖），支持 Service 间工厂依赖注入（`register { resolver in ... }`）与 `.unique` / `.shared` / `.cached` / `.runtime` 四档生命周期。
 - **无限流可见性状态机 & 资源交接池**：内置 `Visibility`（`.offScreen` / `.onScreen` / `.willCenter` / `.centered`）与带 TTL 自动回收的 `HandoffPool`，支持预览流 → 全屏房无缝移交播放器。
 
@@ -37,7 +37,7 @@ flowchart LR
 | 组件注册、Service 注册与可选 z-order 选择器 | `Stage`、`ComponentRegistry`、`@ComponentListBuilder` |
 | 可插拔布局策略与 `UILayoutGuide` 上下文 | `StageLayout`、`StageLayoutContext`、`AnchorID` |
 | 扁平 UIKit 画布与自动 VC 生命周期托管 | `StageCanvas`、`StageViewController` |
-| Combine 驱动的响应式 KV 存储与 TTL 资源交接池 | `Store`、`StoreKey`、`HandoffPool` |
+| 类型化领域状态、Combine 事件与 TTL 资源交接池 | `Store`、`StageState`、`HandoffPool` |
 | 作用域 Service、Service 间依赖与懒加载注入 | `Service`、`Services`、`@Injected` |
 | Diff、组件复用、可见性与会话编排 | `StageRuntime`、`Visibility` |
 
@@ -80,21 +80,24 @@ import Combine
 import StageKit
 import UIKit
 
-extension StoreKey where Value == String {
-    static let roomTitle = StoreKey("room.title")
+@MainActor
+final class RoomState: StageState {
+    @Published var title = ""
+    @Published var isLinked = false
 }
 
-extension StoreKey where Value == Bool {
-    static let isLinked = StoreKey("room.isLinked")
+extension Store {
+    var room: RoomState { state() }
 }
 
 @Component
 final class RoomTitleComponent {
+    @StoreState private var room: RoomState
     lazy var view = UILabel()
     private var cancellables: Set<AnyCancellable> = []
 
     func bind(_ context: Context) {
-        context.store.subscribe(to: .roomTitle, replayCached: true) { [weak self] title in
+        room.$title.sink { [weak self] title in
             self?.view.text = title
         }.store(in: &cancellables)
     }
@@ -107,7 +110,7 @@ final class MicPanelComponent {
     lazy var view = UILabel()
 
     static func isActive(in store: Store) -> Bool {
-        store[.isLinked] == true
+        store.room.isLinked
     }
 }
 
@@ -133,8 +136,8 @@ final class RoomFrameLayout: StageLayout {
 let runtime = try StageRuntime(RoomStage())
 let viewController = StageViewController(runtime: runtime, layout: RoomFrameLayout())
 try runtime.enter(session: "room-1") { store in
-    store[.roomTitle] = "晚间直播"
-    store[.isLinked] = true
+    store.room.title = "晚间直播"
+    store.room.isLinked = true
 }
 ```
 
@@ -172,7 +175,7 @@ extension Services {
 - `@Injected` **默认懒加载（Lazy）**：组件 `init()` 和 `bind(_:)` 时不创建实例，仅在首次读取该属性时触发创建并调用 `start(in:)`。
 - 属性声明为可空类型（如 `@Injected(\.analytics) private var analytics: (any Analytics)?`）即自动作为可选依赖，未注册时安全返回 `nil`。
 - **与 [Factory](https://github.com/hmlongco/Factory) 共存**：推荐在 `autoRegister(in:)` 中桥接 App 级依赖（业务组件无需 `import Factory`）；同文件引入时用 `@Factory.Injected` 与 `@StageKit.Injected` 区分即可。
-- 使用 `context.store.set(true, for: .liveShouldMute)`（缓存状态）、`context.store.emit(event, for: .giftSent)`（瞬态事件）、`context.store.publisher(for:)`（Combine）和 `context.component(conformingTo:)` 做解耦通信。
+- 通过 `room.$title` 观察标题，通过 `store.emit(event)` 和 `store.publisher(for:)` 收发瞬态事件。
 
 ---
 

@@ -4,11 +4,12 @@ import UIKit
 
 @Component
 final class HeaderComponent {
+    @StoreState private var session: RoomSessionState
     lazy var view = RoomHeaderView()
     private var cancellables: Set<AnyCancellable> = []
 
     func bind(_ context: Context) {
-        context.store.subscribe(to: .roomState, replayCached: true) { [weak self] state in
+        session.$roomState.compactMap { $0 }.sink { [weak self] state in
             self?.view.update(room: state.room, mode: state.mode)
             self?.view.updatePage(mode: state.mode, index: state.index, total: state.count)
         }.store(in: &cancellables)
@@ -21,19 +22,21 @@ final class HeaderComponent {
 
 @Component("messages")
 final class MessageComponent {
+    @StoreState private var session: RoomSessionState
+    @StoreState private var chat: RoomChatState
     private var renderedRoom: SessionID?
     lazy var view = RoomChatFeedView()
     private var cancellables: Set<AnyCancellable> = []
 
     func bind(_ context: Context) {
-        let session = context.session
-        context.store.subscribe(to: .chatMessages, replayCached: true) { [weak self, weak store = context.store] allMessages in
+        let sessionID = context.session
+        chat.$messages.sink { [weak self] allMessages in
             guard let self else { return }
-            let compact = store?[.roomState]?.mode == .preview
+            let compact = session.roomState?.mode == .preview
             let limit = compact ? 2 : 12
             let messages = Array(allMessages.suffix(limit))
-            view.render(messages, compact: compact, reset: renderedRoom != session)
-            renderedRoom = session
+            view.render(messages, compact: compact, reset: renderedRoom != sessionID)
+            renderedRoom = sessionID
         }.store(in: &cancellables)
     }
 
@@ -44,6 +47,8 @@ final class MessageComponent {
 
 @Component
 final class MicComponent {
+    @StoreState private var session: RoomSessionState
+    @StoreState private var link: RoomLinkState
     lazy var view = {
         let label = RoomStyle.label(size: 13, weight: .semibold)
         label.textAlignment = .center
@@ -58,7 +63,7 @@ final class MicComponent {
     private var cancellables: Set<AnyCancellable> = []
 
     static func isActive(in store: Store) -> Bool {
-        guard let state = store[.roomState], state.mode == .full else { return false }
+        guard let state = store.session.roomState, state.mode == .full else { return false }
         switch state.room.kind {
         case .party, .voice: return true
         case .video: return state.activity.linked
@@ -66,8 +71,8 @@ final class MicComponent {
     }
 
     func bind(_ context: Context) {
-        context.store.subscribe(to: .isLinked, replayCached: true) { [weak self, weak store = context.store] linked in
-            guard let self, let kind = store?[.roomState]?.room.kind else { return }
+        link.$isLinked.sink { [weak self] linked in
+            guard let self, let kind = session.roomState?.room.kind else { return }
             switch (kind, linked) {
             case (.party, true): view.text = "派对麦位 · 2 人在麦"
             case (.party, false): view.text = "派对麦位 · 1 人在麦"

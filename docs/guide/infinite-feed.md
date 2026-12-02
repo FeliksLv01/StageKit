@@ -15,26 +15,37 @@ In infinite-feed containers (vertical live-room or short-video pagers), cells tr
 
 Forward pager events via `runtime.setVisibility(_:)` or `canvas.setVisibility(_:)`. Components respond by implementing `visibilityDidChange(_:)`.
 
-## Combine Store (`Store` & `StoreKey`)
+## State slices and transient events
 
-`Store` is a session-scoped, type-safe reactive key-value store powered by Combine (cached values are cleared automatically on session switch or `runtime.close()`):
+The store creates a domain object on first access and shares it throughout the session. Switching sessions or calling `runtime.close()` releases the stored slices. Subscribe to the current instance in `bind(_:)` and cancel in `unbind()`. Typed event subscriptions survive session switches and receive only events sent while subscribed.
 
 ```swift
-extension StoreKey where Value == Bool {
-    static let liveShouldMute = StoreKey("live.shouldMute")
+@MainActor
+final class PlaybackState: StageState {
+    @Published var isMuted = false
 }
 
-// Cached state
-context.store.set(true, for: .liveShouldMute)
+struct MutePulse {}
 
-// Transient event (not cached)
-context.store.emit(true, for: .liveShouldMute)
+@Component
+final class MuteIndicatorComponent {
+    @StoreState private var playback: PlaybackState
+    lazy var view = UILabel()
+    private var cancellables: Set<AnyCancellable> = []
 
-// Subscribe with Combine AnyCancellable
-context.store.publisher(for: .liveShouldMute, replayCached: true)
-    .removeDuplicates()
-    .sink { muted in player.isMuted = muted }
-    .store(in: &cancellables)
+    func bind(_ context: Context) {
+        playback.$isMuted.removeDuplicates().sink { [weak self] muted in
+            self?.view.isHidden = !muted
+        }.store(in: &cancellables)
+        context.store.subscribe(to: MutePulse.self) { [weak self] _ in
+            self?.playback.isMuted = true
+        }.store(in: &cancellables)
+    }
+
+    func unbind() { cancellables.removeAll() }
+}
+
+runtime.store.emit(MutePulse())
 ```
 
 ## Component-to-Component Protocol Lookups

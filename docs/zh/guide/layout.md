@@ -97,8 +97,8 @@ canvas.layout = isLandscape ? LandscapeRoomLayout() : LiveRoomFrameLayout()
 
 `StageLayoutContext` 直接暴露会话级 Combine `store`：
 
-- 在 `update(in:)` 或 `layoutSubviews(in:)` 中通过 `ctx.store[.myKey]` 直接读取最新缓存数据或服务端 JSON 规格。
-- 在 `prepare(in:)` 中通过 `ctx.store.publisher(for: .keyboardHeight)` 订阅键盘高度、清屏态、拖拽坐标等高频局部信号，无需触发 `runtime.reload()`。
+- 在 `update(in:)` 或 `layoutSubviews(in:)` 中通过 `ctx.store.room.isLinked` 直接读取最新缓存数据或服务端 JSON 规格。
+- 在 `prepare(in:)` 中通过 `ctx.store.publisher(for: KeyboardHeightChanged.self)` 订阅键盘高度、清屏态、拖拽坐标等高频局部信号，无需触发 `runtime.reload()`。
 
 ## 外部占位容器（如 React Native）
 

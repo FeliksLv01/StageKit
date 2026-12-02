@@ -49,7 +49,7 @@ public final class StageRuntime<Definition: Stage> {
     public private(set) var visibility: Visibility = .offScreen
 
     /// Session-scoped Combine reactive store shared by all active components, layouts, and the host.
-    /// Cached values are cleared automatically when switching sessions or closing the runtime.
+    /// State slices are reset automatically when switching sessions or closing the runtime.
     public let store = Store()
 
     private let registrationOrder: [ComponentID]
@@ -89,9 +89,10 @@ public final class StageRuntime<Definition: Stage> {
     /// Enters `nextSession` (or updates the current session), runs optional `prepare(store)` to seed
     /// session data, reconciles active components and scoped services, and notifies any attached `StageCanvas`.
     ///
-    /// - When staying in the same session, unchanged components are **never** re-bound or woken up;
-    ///   they react purely to the `Store` keys or `Service` publishers they subscribe to.
-    /// - When switching sessions, `store` cache is cleared before `prepare` runs, old components are unbound,
+    /// - When staying in the same session, unchanged components keep their bindings and
+    ///   react to the state properties, events, or service publishers they subscribe to.
+    /// - When switching sessions, `prepare` runs once on a fresh store. After validation succeeds,
+    ///   old components are unbound, the prepared state slices become active,
     ///   and components surviving into the new session reuse their instances and views.
     public func enter(session nextSession: SessionID, prepare: ((Store) -> Void)? = nil) throws {
         guard !isUpdating else { throw StageError.reentrantUpdate }
@@ -100,16 +101,8 @@ public final class StageRuntime<Definition: Stage> {
 
         let switchingSession = session != nextSession
 
-        // Evaluate candidate active list against a preview of the store if switching,
-        // or directly against the live store if staying in the same session.
-        let stagingStore: Store
-        if switchingSession {
-            stagingStore = Store()
-            prepare?(stagingStore)
-        } else {
-            prepare?(store)
-            stagingStore = store
-        }
+        let stagingStore = switchingSession ? Store() : store
+        prepare?(stagingStore)
 
         let nextIDs = try evaluateActiveIDs(in: stagingStore)
         let (componentKeys, requiredServices) = try resolve(nextIDs)
@@ -130,8 +123,7 @@ public final class StageRuntime<Definition: Stage> {
         }
 
         if switchingSession {
-            store.clear()
-            prepare?(store)
+            store.replaceStates(with: stagingStore)
         }
 
         let runtimeKeys = Set(catalog.definitions.compactMap { $0.value.scope == .runtime ? $0.key : nil })
@@ -169,6 +161,7 @@ public final class StageRuntime<Definition: Stage> {
             let resolver = makeComponentResolver(required: required, session: nextSession)
             component.resolver = resolver
             for injection in component.injections { injection.bind(to: resolver) }
+            for injection in component.storeInjections { injection.bind(to: store) }
             components[id] = component
             component.bind(Context(
                 session: nextSession,
@@ -400,6 +393,7 @@ public final class StageRuntime<Definition: Stage> {
         guard let component = components[id] else { return }
         component.unbind()
         for injection in component.injections { injection.bind(to: nil) }
+        for injection in component.storeInjections { injection.unbind() }
         component.resolver?.invalidate()
     }
 

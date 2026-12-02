@@ -3,10 +3,11 @@ import StageKit
 import Testing
 import UIKit
 
-private extension StoreKey where Value == Bool {
-    static let reverse = StoreKey("canvas.reverse")
-    static let visible = StoreKey("canvas.visible")
-    static let trailing = StoreKey("canvas.trailing")
+@MainActor
+private final class CanvasState: StageState {
+    var reverse = false
+    var visible = true
+    var trailing = true
 }
 
 @MainActor
@@ -64,10 +65,10 @@ private struct HostPage: Stage {
 
     @ComponentListBuilder
     static func components(in store: Store) -> [ComponentID]? {
-        if store[.visible] ?? true {
-            if store[.reverse] == true { Action.id }
+        if store.state(CanvasState.self).visible {
+            if store.state(CanvasState.self).reverse { Action.id }
             Title.id
-            if store[.reverse] != true { Action.id }
+            if !store.state(CanvasState.self).reverse { Action.id }
         }
     }
 }
@@ -79,7 +80,7 @@ private final class FlatAutoLayout: StageLayout {
     func update(in ctx: StageLayoutContext) {
         NSLayoutConstraint.deactivate(rules)
         rules.removeAll()
-        let trailing = ctx.store[.trailing] ?? true
+        let trailing = ctx.store.state(CanvasState.self).trailing
 
         var topAnchor = ctx.canvas.topAnchor
         var spacing: CGFloat = 8
@@ -140,8 +141,8 @@ struct StageCanvasTests {
         #expect(titleView.frame == CGRect(x: 230, y: 8, width: 80, height: 24))
         #expect(actionView.frame == CGRect(x: 250, y: 38, width: 60, height: 24))
 
-        runtime.store[.reverse] = true
-        runtime.store[.trailing] = false
+        runtime.store.state(CanvasState.self).reverse = true
+        runtime.store.state(CanvasState.self).trailing = false
         try runtime.reload()
         canvas.layoutIfNeeded()
         #expect(canvas.subviews == [actionView, titleView])
@@ -162,7 +163,7 @@ struct StageCanvasTests {
         #expect(actionView.superview === canvas)
 
         LifecycleLog.events = []
-        runtime.store[.visible] = false
+        runtime.store.state(CanvasState.self).visible = false
         try runtime.reload()
         #expect(LifecycleLog.events == ["title.willUnmount", "title.didUnmount", "title.unbind"])
         #expect(canvas.subviews.isEmpty)

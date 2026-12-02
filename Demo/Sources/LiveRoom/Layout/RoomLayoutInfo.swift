@@ -1,26 +1,35 @@
+import Combine
 import SnapKit
 import StageKit
 import UIKit
+
+extension Store {
+    var session: RoomSessionState { state() }
+    var chat: RoomChatState { state() }
+    var link: RoomLinkState { state() }
+}
 
 extension AnchorID {
     static let content: AnchorID = "content"
 }
 
-extension StoreKey where Value == RoomState {
-    static let roomState = StoreKey("room.state")
+@MainActor
+final class RoomSessionState: StageState {
+    @Published var roomState: RoomState?
+    @Published var mediaURL: URL?
 }
 
-extension StoreKey where Value == [RoomMessage] {
-    static let chatMessages = StoreKey("room.chatMessages")
+@MainActor
+final class RoomChatState: StageState {
+    @Published var messages: [RoomMessage] = []
 }
 
-extension StoreKey where Value == Bool {
-    static let isLinked = StoreKey("room.isLinked")
+@MainActor
+final class RoomLinkState: StageState {
+    @Published var isLinked = false
 }
 
-extension StoreKey where Value == URL? {
-    static let mediaURL = StoreKey("room.mediaURL")
-}
+struct RoomMutePulseEvent {}
 
 // MARK: - 1. Pure Frame Layout (Default — Zero Auto Layout Constraints on Canvas)
 
@@ -36,7 +45,7 @@ final class LiveRoomFrameLayout: StageLayout {
     }
 
     func layoutSubviews(in ctx: StageLayoutContext) {
-        guard let state = ctx.store[.roomState] else { return }
+        guard let state = ctx.store.session.roomState else { return }
         let bounds = ctx.canvas.bounds
         guard bounds.width > 0, bounds.height > 0 else { return }
 
@@ -203,7 +212,7 @@ final class LiveRoomSnapKitLayout: StageLayout {
     }
 
     func update(in ctx: StageLayoutContext) {
-        guard let state = ctx.store[.roomState] else { return }
+        guard let state = ctx.store.session.roomState else { return }
         let canvas = ctx.canvas
         let content = ctx.guide(for: .content)
 

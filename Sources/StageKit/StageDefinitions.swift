@@ -1,6 +1,6 @@
 /// Marks a class as a `Component`, automatically generating protocol conformance,
-/// a stable `ComponentID`, and `@Injected` dependency metadata.
-@attached(member, names: named(id), named(requiredServices), named(serviceDependencies), named(serviceInjections))
+/// a stable `ComponentID`, and service and state injection metadata.
+@attached(member, names: named(id), named(requiredServices), named(serviceDependencies), named(serviceInjections), named(storeInjections))
 @attached(extension, conformances: Component)
 public macro Component(_ id: String? = nil, services: [Any.Type] = []) =
     #externalMacro(module: "StageKitMacros", type: "ComponentMacro")
@@ -87,7 +87,7 @@ public struct Context {
 }
 
 /// A self-contained, reusable UI unit managed by `StageRuntime` and positioned by a `StageLayout`.
-/// Components are decoupled from any monolithic page state and subscribe only to the `Store` keys or `Service`s they need.
+/// Components are decoupled from any monolithic page state and subscribe only to the state properties or `Service`s they need.
 @MainActor
 public protocol Component: AnyObject {
     associatedtype Content
@@ -96,6 +96,7 @@ public protocol Component: AnyObject {
     static var requiredServices: [Any.Type] { get }
     static var serviceDependencies: [ServiceDependency] { get }
     var serviceInjections: [any ServiceInjection] { get }
+    var storeInjections: [any StoreInjection] { get }
 
     init()
 
@@ -130,6 +131,7 @@ public extension Component {
     static var requiredServices: [Any.Type] { [] }
     static var serviceDependencies: [ServiceDependency] { [] }
     var serviceInjections: [any ServiceInjection] { [] }
+    var storeInjections: [any StoreInjection] { [] }
 
     static func isActive(in store: Store) -> Bool { true }
 
@@ -174,6 +176,7 @@ public struct ComponentRegistration<Content> {
                 instance: component,
                 componentType: ObjectIdentifier(type),
                 injections: component.serviceInjections,
+                storeInjections: component.storeInjections,
                 bind: component.bind,
                 unbind: component.unbind,
                 makeView: {
@@ -200,6 +203,7 @@ struct ActiveComponent<Content> {
     let instance: AnyObject
     let componentType: ObjectIdentifier
     let injections: [any ServiceInjection]
+    let storeInjections: [any StoreInjection]
     let bind: @MainActor (Context) -> Void
     let unbind: @MainActor () -> Void
     let makeView: @MainActor () -> (original: Any, content: Content)

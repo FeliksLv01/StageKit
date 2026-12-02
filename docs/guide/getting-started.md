@@ -32,7 +32,7 @@ If your target does not enable `.defaultIsolation(MainActor.self)`, simply annot
 
 ## 1. Define Components
 
-Annotate each UI unit with `@Component`. The macro generates `Component` conformance, a kebab-case `ComponentID` (e.g. `RoomTitleComponent` → `"room-title"`), and compiles `@Injected` metadata.
+Annotate each UI unit with `@Component`. The macro generates `Component` conformance, a kebab-case `ComponentID` (e.g. `RoomTitleComponent` → `"room-title"`), and collects `@Injected` and `@StoreState` properties.
 
 Expose the root view via `lazy var view = ...` — `StageRuntime` only accesses `view` on mount, keeping view creation lazy with zero `makeView()` boilerplate.
 
@@ -41,21 +41,24 @@ import Combine
 import StageKit
 import UIKit
 
-extension StoreKey where Value == String {
-    static let roomTitle = StoreKey("room.title")
+@MainActor
+final class RoomState: StageState {
+    @Published var title = ""
+    @Published var isLinked = false
 }
 
-extension StoreKey where Value == Bool {
-    static let isLinked = StoreKey("room.isLinked")
+extension Store {
+    var room: RoomState { state() }
 }
 
 @Component
 final class RoomTitleComponent {
+    @StoreState private var room: RoomState
     lazy var view = UILabel()
     private var cancellables: Set<AnyCancellable> = []
 
     func bind(_ context: Context) {
-        context.store.subscribe(to: .roomTitle, replayCached: true) { [weak self] title in
+        room.$title.sink { [weak self] title in
             self?.view.text = title
         }.store(in: &cancellables)
     }
@@ -72,7 +75,7 @@ final class MicPanelComponent {
     }()
 
     static func isActive(in store: Store) -> Bool {
-        store[.isLinked] == true
+        store.room.isLinked
     }
 }
 ```
@@ -103,8 +106,8 @@ struct RoomStage: Stage {
 let runtime = try StageRuntime(RoomStage())
 let vc = StageViewController(runtime: runtime, layout: RoomFrameLayout())
 try runtime.enter(session: "room-1") { store in
-    store[.roomTitle] = "Evening Live"
-    store[.isLinked] = true
+    store.room.title = "Evening Live"
+    store.room.isLinked = true
 }
 ```
 

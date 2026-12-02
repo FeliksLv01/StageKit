@@ -22,7 +22,7 @@ features:
   - title: 默认懒加载的宏校验 DI
     details: "@Injected 默认懒加载；非空属性在 apply 前强校验，可空类型安全返回 nil。支持 Service 间工厂依赖注入、4 档生命周期作用域，并与 Factory 零冲突共存。"
   - title: Combine Store 与零全局 State 耦合
-    details: 会话级 Combine Store（set / emit / publisher / subscribe），彻底拿掉巨型 State 泛型——组件只订阅自己关心的键值，精准局部刷新且跨页面可复用。
+    details: 会话级 StageState 切片与按类型分发的 Combine 事件，彻底拿掉巨型 State 泛型——组件只订阅自己关心的 @Published 属性，精准局部刷新且跨页面可复用。
   - title: 原生适配无限流场景
     details: 内置 Visibility 可见性状态机（offScreen / onScreen / willCenter / centered）与带 TTL 自动回收的 HandoffPool，无缝承接预览进房与上下滑切房。
 ---
