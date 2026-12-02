@@ -61,14 +61,18 @@ final class PreviewEntranceView: UIButton {
         addAction(UIAction { [weak self] _ in self?.onEnter?() }, for: .touchUpInside)
         accessibilityIdentifier = "room.enter"
         accessibilityLabel = "进入直播间"
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 192),
-            heightAnchor.constraint(equalToConstant: 56),
-        ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: 192, height: 56)
+    }
+
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        intrinsicContentSize
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()

@@ -142,20 +142,30 @@ final class LiveRoomFrameLayout: StageLayout {
     }
 
     private func measuredHeight(of view: UIView, maxWidth: CGFloat) -> CGFloat {
+        let wasTranslating = view.translatesAutoresizingMaskIntoConstraints
+        view.translatesAutoresizingMaskIntoConstraints = false
         let size = view.systemLayoutSizeFitting(
             CGSize(width: maxWidth, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required,
             verticalFittingPriority: .fittingSizeLevel
         )
+        view.translatesAutoresizingMaskIntoConstraints = wasTranslating
         return ceil(size.height)
     }
 
     private func measuredSize(of view: UIView, maxWidth: CGFloat) -> CGSize {
+        let fitted = view.sizeThatFits(CGSize(width: maxWidth, height: .greatestFiniteMagnitude))
+        if fitted.width > 0, fitted.height > 0 {
+            return CGSize(width: min(ceil(fitted.width), maxWidth), height: ceil(fitted.height))
+        }
+        let wasTranslating = view.translatesAutoresizingMaskIntoConstraints
+        view.translatesAutoresizingMaskIntoConstraints = false
         let size = view.systemLayoutSizeFitting(
             UIView.layoutFittingCompressedSize,
             withHorizontalFittingPriority: .fittingSizeLevel,
             verticalFittingPriority: .fittingSizeLevel
         )
+        view.translatesAutoresizingMaskIntoConstraints = wasTranslating
         return CGSize(width: min(ceil(size.width), maxWidth), height: ceil(size.height))
     }
 }

@@ -22,14 +22,20 @@ final class RoomEventWidgetView: UIButton {
         super.init(frame: .zero)
         addAction(UIAction { [weak self] _ in self?.onOpen?() }, for: .touchUpInside)
         accessibilityIdentifier = "room.event-widget"
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 64),
-            heightAnchor.constraint(equalToConstant: 66),
-        ])
+        contentHorizontalAlignment = .center
+        contentVerticalAlignment = .center
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: 64, height: 66)
+    }
+
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        intrinsicContentSize
+    }
 
     func update(_ kind: RoomKind) {
         let event = kind.widget
@@ -40,7 +46,8 @@ final class RoomEventWidgetView: UIButton {
         button.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 19, weight: .semibold)
         button.imagePlacement = .top
         button.imagePadding = 5
-        button.contentInsets = .zero
+        button.titleAlignment = .center
+        button.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4)
         button.baseBackgroundColor = RoomStyle.overlay
         button.baseForegroundColor = .white
         button.cornerStyle = .fixed
